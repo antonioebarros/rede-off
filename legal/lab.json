@@ -1,0 +1,48 @@
+{
+  "id": "legal",
+  "name": "Lêgal",
+  "description": "Meus livros",
+  "icon": "▤",
+  "container": "livrex",
+  "port": 8000,
+  "acoes": [
+    {
+      "id": "configurar",
+      "titulo": "Configurar o Lêgal",
+      "descricao": "Pasta dos livros e porta.",
+      "comando": "./legal.sh setup"
+    },
+    {
+      "id": "pin",
+      "titulo": "Definir ou trocar o PIN do cofre",
+      "descricao": "O Lêgal precisa estar ligado.",
+      "comando": "./legal.sh pin"
+    },
+    {
+      "id": "pin-remover",
+      "titulo": "Remover o PIN do cofre",
+      "descricao": "O Lêgal precisa estar ligado.",
+      "comando": "./legal.sh pin remover",
+      "interativo": false
+    },
+    {
+      "id": "esconder",
+      "titulo": "Esconder uma pasta no cofre",
+      "descricao": "Cria o arquivo .privado na pasta escolhida.",
+      "comando": "./legal.sh esconder"
+    },
+    {
+      "id": "mostrar",
+      "titulo": "Tirar uma pasta do cofre",
+      "descricao": "Remove o arquivo .privado da pasta escolhida.",
+      "comando": "./legal.sh mostrar"
+    },
+    {
+      "id": "atualizar",
+      "titulo": "Atualizar",
+      "descricao": "Reconstrói a imagem e reinicia.",
+      "comando": "./legal.sh update",
+      "interativo": false
+    }
+  ]
+}

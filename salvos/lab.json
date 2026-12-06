@@ -1,0 +1,29 @@
+{
+  "id": "salvos",
+  "name": "Salvos",
+  "description": "Para ler depois, offline",
+  "icon": "★",
+  "container": "salvos",
+  "port": 8000,
+  "acoes": [
+    {
+      "id": "configurar",
+      "titulo": "Configurar o Salvos",
+      "descricao": "Pasta dos artigos salvos e porta.",
+      "comando": "./salvos.sh setup"
+    },
+    {
+      "id": "salvar",
+      "titulo": "Salvar um link",
+      "descricao": "Baixa uma página da internet para ler offline.",
+      "comando": "./salvos.sh salvar"
+    },
+    {
+      "id": "atualizar",
+      "titulo": "Atualizar",
+      "descricao": "Reconstrói a imagem e reinicia o serviço.",
+      "comando": "./salvos.sh update",
+      "interativo": false
+    }
+  ]
+}

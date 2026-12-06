@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0c0e">
+  <title>Teletransporte ⚡</title>
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2356d28b'%3E%3Cpath d='m13 2-2 10h7L7 22l2-10H2z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="logo">teletransporte<span>⚡</span></div>
+      <div class="badge"><i></i><span>Rede Off Privada</span></div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" id="tabArquivosBtn" role="tab" aria-selected="true" data-tab="tabArquivos">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        Arquivos <span class="badge-count" id="countArquivos">0</span>
+      </button>
+      <button class="tab-btn" id="tabTextoBtn" role="tab" aria-selected="false" data-tab="tabTexto">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
+        Recortes & Texto <span class="badge-count" id="countTextos">0</span>
+      </button>
+    </nav>
+
+    <!-- ABA 1: ARQUIVOS -->
+    <main id="tabArquivos" class="tab-content active" role="tabpanel">
+      <div class="dropzone" id="dropzone">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        <div>
+          <h3>Arraste arquivos aqui ou toque para selecionar</h3>
+          <p>Envie fotos, PDFs, APKs, vídeos ou documentos sem limite de tamanho</p>
+        </div>
+        <input type="file" id="fileInput" multiple hidden>
+      </div>
+
+      <label class="privacy-toggle" title="Remove dados de GPS, câmera e fabricante das fotos antes de salvar">
+        <input type="checkbox" id="checkHigienizar" checked>
+        <span>Higienizar fotos (remover GPS e metadados EXIF ao transferir)</span>
+      </label>
+
+      <div class="progress-wrap" id="progressWrap">
+        <div class="progress-info">
+          <span id="progressText">Enviando arquivos...</span>
+          <span id="progressPercent">0%</span>
+        </div>
+        <div class="progress-bar-bg">
+          <div class="progress-bar-fill" id="progressBar"></div>
+        </div>
+      </div>
+
+      <div class="list-head">
+        <h2>Arquivos Disponíveis</h2>
+        <button class="btn-limpar" id="btnLimparArquivos">Limpar todos</button>
+      </div>
+
+      <div class="file-list" id="fileList">
+        <div class="empty-state">Nenhum arquivo transferido ainda. Arraste ou selecione acima!</div>
+      </div>
+    </main>
+
+    <!-- ABA 2: TEXTO RÁPIDO -->
+    <section id="tabTexto" class="tab-content" role="tabpanel">
+      <div class="text-composer">
+        <textarea id="textoInput" placeholder="Cole aqui um link, comando, chave ou texto que você quer mandar para o outro aparelho..."></textarea>
+        <div class="composer-footer">
+          <span class="composer-tip">Dica: pressione Ctrl+Enter para enviar rápido</span>
+          <button class="btn-action pri" id="btnEnviarTexto">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            Teletransportar Texto
+          </button>
+        </div>
+      </div>
+
+      <div class="list-head">
+        <h2>Histórico de Recortes</h2>
+        <button class="btn-limpar" id="btnLimparTextos">Limpar histórico</button>
+      </div>
+
+      <div class="text-list" id="textList">
+        <div class="empty-state">Nenhum recorte enviado ainda.</div>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast">Copiado com sucesso!</div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

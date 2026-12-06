@@ -1,0 +1,23 @@
+{
+  "id": "wiki",
+  "name": "wiki_",
+  "description": "Wikipédia offline",
+  "icon": "W",
+  "container": "wiki",
+  "port": 8000,
+  "acoes": [
+    {
+      "id": "pasta",
+      "titulo": "Abrir pasta da Wikipédia",
+      "descricao": "Pasta onde fica o arquivo .zim no computador.",
+      "comando": "./wiki.sh pasta"
+    },
+    {
+      "id": "atualizar",
+      "titulo": "Atualizar",
+      "descricao": "Reconstrói a imagem e reinicia o serviço.",
+      "comando": "./wiki.sh update",
+      "interativo": false
+    }
+  ]
+}

@@ -1,0 +1,736 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pesquisa Reversa de Imagens · rede-off</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0c0e;
+      --card: #14161a;
+      --surface-2: #1a1d23;
+      --line: #23262c;
+      --fg: #e8e9eb;
+      --mut: #8a8f98;
+      --acc: #56d28b;
+      --acc-hover: #6ae09c;
+      --warn: #e0a84a;
+      --warn-bg: rgba(224, 168, 74, 0.1);
+      --warn-border: rgba(224, 168, 74, 0.35);
+      --danger: #e5534b;
+      --danger-bg: rgba(229, 83, 75, 0.12);
+      --danger-border: rgba(229, 83, 75, 0.4);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 16px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      padding: 28px clamp(16px, 4vw, 48px) 40px;
+    }
+
+    .wrap {
+      max-width: 1000px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .logo {
+      font: 600 22px ui-monospace, monospace;
+      text-decoration: none;
+      color: var(--fg);
+    }
+
+    .logo span { color: var(--acc); }
+
+    .nav-badges {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      border-radius: 16px;
+      padding: 6px 14px;
+      font-size: 13px;
+      color: var(--mut);
+      text-decoration: none;
+      transition: border-color .15s, color .15s;
+    }
+
+    .badge:hover {
+      border-color: var(--acc);
+      color: var(--fg);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(26px, 6vw, 34px);
+      font-weight: 600;
+    }
+
+    p.sub {
+      margin: 6px 0 0;
+      color: var(--mut);
+    }
+
+    code {
+      font-family: ui-monospace, monospace;
+      color: var(--fg);
+      background: rgba(255, 255, 255, .06);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 0.9em;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 22px;
+    }
+
+    .dropzone {
+      border: 2px dashed var(--line);
+      border-radius: 12px;
+      padding: 36px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+    }
+
+    .dropzone:hover,
+    .dropzone:focus-visible,
+    .dropzone.dragover {
+      border-color: var(--acc);
+      background: rgba(86, 210, 139, 0.06);
+      outline: none;
+    }
+
+    .dropzone strong {
+      display: block;
+      font-size: 1.05rem;
+      margin-bottom: 6px;
+    }
+
+    .dropzone span {
+      color: var(--mut);
+      font-size: 0.9rem;
+    }
+
+    .url-row {
+      display: flex;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    input[type="url"] {
+      flex: 1;
+      height: 46px;
+      padding: 0 14px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      color: var(--fg);
+      font: inherit;
+      outline: none;
+      transition: border-color .15s;
+    }
+
+    input[type="url"]:focus {
+      border-color: var(--acc);
+    }
+
+    button,
+    .btn {
+      background: var(--acc);
+      color: #07130c;
+      border: 1px solid var(--acc);
+      border-radius: 10px;
+      padding: 10px 16px;
+      font: inherit;
+      font-size: 0.92rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background .15s, border-color .15s, transform .15s;
+    }
+
+    button:hover,
+    .btn:hover {
+      background: var(--acc-hover);
+      border-color: var(--acc-hover);
+    }
+
+    button.secondary,
+    .btn.secondary {
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      color: var(--fg);
+    }
+
+    button.secondary:hover,
+    .btn.secondary:hover {
+      background: var(--surface-2);
+      border-color: var(--acc);
+    }
+
+    button.danger {
+      background: transparent;
+      border: 1px solid var(--danger-border);
+      color: #ff9a95;
+    }
+
+    button.danger:hover {
+      background: var(--danger-bg);
+      border-color: var(--danger);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .alert {
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-size: 0.92rem;
+      line-height: 1.5;
+    }
+
+    .alert.warn {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: #f3cf8a;
+    }
+
+    .alert.error {
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      color: #ffb4b8;
+    }
+
+    .preview-layout {
+      display: grid;
+      grid-template-columns: 200px 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 640px) {
+      .preview-layout {
+        grid-template-columns: 1fr;
+      }
+      .url-row {
+        flex-direction: column;
+      }
+    }
+
+    .preview-box {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 140px;
+      max-height: 220px;
+    }
+
+    .preview-box img {
+      max-width: 100%;
+      max-height: 220px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .meta-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .meta-url {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .meta-url code {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.85rem;
+      word-break: break-all;
+      flex: 1;
+    }
+
+    .actions-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .engines-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    .engines-header h2 {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 600;
+    }
+
+    .engines-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 14px;
+    }
+
+    .engine-card {
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+      transition: border-color .15s, transform .15s;
+    }
+
+    .engine-card:hover {
+      border-color: var(--acc);
+      transform: translateY(-2px);
+    }
+
+    .engine-card h3 {
+      margin: 0 0 4px;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    .engine-card p {
+      margin: 0;
+      color: var(--mut);
+      font-size: 0.86rem;
+      line-height: 1.4;
+    }
+
+    .status-line {
+      color: var(--mut);
+      font-size: 0.9rem;
+    }
+
+    .tunnel-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      font-size: 13px;
+      color: var(--mut);
+    }
+
+    .tunnel-pill i {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      flex: none;
+    }
+
+    .tunnel-pill[data-s="ready"] { color: var(--acc); border-color: rgba(86, 210, 139, 0.35); }
+    .tunnel-pill[data-s="idle"] { color: var(--muted, #9aa4b2); }
+    .tunnel-pill[data-s="starting"] { color: var(--warn); border-color: var(--warn-border); }
+    .tunnel-pill[data-s="error"] { color: #ff9a95; border-color: var(--danger-border); }
+
+    footer {
+      border-top: 1px solid var(--line);
+      padding-top: 20px;
+      color: var(--mut);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <a class="logo" href="../">pesquisa<span>_</span>reversa</a>
+      </div>
+      <div class="nav-badges">
+        <a class="badge" href="../">← Ferramentas</a>
+        <a class="badge" id="btn-central" href="http://localhost:8080/">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+            <polyline points="9 22 9 12 15 12 15 22"/>
+          </svg>
+          <span>Central</span>
+        </a>
+      </div>
+    </header>
+
+    <main>
+      <h1>Pesquisa Reversa de Imagens</h1>
+      <p class="sub">Envie, arraste ou cole (<code>Ctrl+V</code>) uma imagem para abrir a busca em vários motores.</p>
+      <div id="tunnelPill" class="tunnel-pill hidden" data-s="starting"><i></i><span>Verificando túnel...</span></div>
+    </main>
+
+    <section class="card">
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Enviar imagem">
+        <strong>Clique, arraste uma imagem ou pressione Ctrl+V</strong>
+        <span>Suporta JPG, PNG, GIF e WEBP (hospedagem temporária automática)</span>
+        <input id="fileInput" type="file" accept="image/jpeg,image/png,image/gif,image/webp" class="hidden" />
+      </div>
+
+      <form id="urlForm" class="url-row">
+        <input id="urlInput" type="url" placeholder="Ou cole aqui a URL pública de uma imagem (https://...)" required />
+        <button type="submit" class="secondary">Gerar links pela URL</button>
+      </form>
+    </section>
+
+    <div id="errorBanner" class="alert error hidden"></div>
+    <div id="localBanner" class="alert warn hidden">
+      <strong>Atenção:</strong> você está acessando por um endereço local (<code>localhost</code> / <code>127.0.0.1</code>).
+      Buscadores externos como Google Lens, Yandex e Bing não conseguem baixar imagens locais.
+      Para funcionar com arquivos enviados, configure <code>PESQUISA_REVERSA_TUNNEL=cloudflared</code> (ou <code>PESQUISA_REVERSA_PUBLIC_URL</code>) ou rode com <code>./start.sh</code>.
+    </div>
+
+    <section id="resultSection" class="card hidden">
+      <div class="preview-layout">
+        <div class="preview-box">
+          <img id="previewImg" alt="Pré-visualização da imagem" />
+        </div>
+        <div class="meta-list">
+          <div id="expiryInfo" class="status-line"></div>
+          <div class="meta-url">
+            <code id="imageUrlCode"></code>
+            <button id="copyUrlBtn" type="button" class="secondary">Copiar URL</button>
+          </div>
+          <div class="actions-row">
+            <button id="deleteBtn" type="button" class="danger hidden">Apagar imagem agora</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="enginesSection" class="card hidden">
+      <div class="engines-header">
+        <h2>Buscadores</h2>
+        <button id="openPrimaryBtn" type="button">Abrir principais (4 abas)</button>
+      </div>
+      <div id="enginesGrid" class="engines-grid"></div>
+    </section>
+
+    <footer>
+      Imagens enviadas ficam armazenadas temporariamente e expiram automaticamente.
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      var host = location.hostname;
+      var central = document.getElementById("btn-central");
+      if (host.slice(-4) === ".lab" || host === "lab") {
+        central.href = "http://lab";
+      } else {
+        central.href = location.protocol + "//localhost" + (location.port ? ":" + location.port : "") + "/";
+      }
+    })();
+
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("fileInput");
+    const urlForm = document.getElementById("urlForm");
+    const urlInput = document.getElementById("urlInput");
+    const errorBanner = document.getElementById("errorBanner");
+    const localBanner = document.getElementById("localBanner");
+    const resultSection = document.getElementById("resultSection");
+    const enginesSection = document.getElementById("enginesSection");
+    const previewImg = document.getElementById("previewImg");
+    const expiryInfo = document.getElementById("expiryInfo");
+    const imageUrlCode = document.getElementById("imageUrlCode");
+    const copyUrlBtn = document.getElementById("copyUrlBtn");
+    const deleteBtn = document.getElementById("deleteBtn");
+    const openPrimaryBtn = document.getElementById("openPrimaryBtn");
+    const enginesGrid = document.getElementById("enginesGrid");
+    const tunnelPill = document.getElementById("tunnelPill");
+
+    async function refreshTunnelStatus() {
+      try {
+        const res = await fetch("api/status", { cache: "no-store" });
+        if (!res.ok) return;
+        const st = await res.json();
+        const label = tunnelPill.querySelector("span");
+        tunnelPill.classList.remove("hidden");
+        tunnelPill.setAttribute("data-s", st.tunnel_status || "disabled");
+
+        if (st.tunnel_status === "ready" && st.public_base_url) {
+          label.textContent = `Túnel público ativo (${st.public_base_url})`;
+          return;
+        }
+        if (st.tunnel_status === "idle") {
+          label.textContent = "Túnel desligado — liga ao enviar uma imagem (ela fica pública por alguns minutos)";
+          return;
+        }
+        if (st.tunnel_status === "starting") {
+          label.textContent = "Conectando túnel Cloudflare...";
+          setTimeout(refreshTunnelStatus, 2500);
+          return;
+        }
+        if (st.tunnel_status === "error") {
+          label.textContent = "Túnel desconectado — tentando reconectar...";
+          setTimeout(refreshTunnelStatus, 5000);
+          return;
+        }
+        label.textContent = "Modo local (sem túnel público)";
+      } catch (e) {
+        // Ignora erro silencioso de status
+      }
+    }
+    refreshTunnelStatus();
+
+    let currentFilename = null;
+    let currentEngines = [];
+    let countdownTimer = null;
+
+    function showError(message) {
+      errorBanner.textContent = message;
+      errorBanner.classList.remove("hidden");
+    }
+
+    function clearError() {
+      errorBanner.classList.add("hidden");
+      errorBanner.textContent = "";
+    }
+
+    function startCountdown(seconds) {
+      if (countdownTimer) {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+      }
+      if (!seconds) {
+        expiryInfo.textContent = "Imagem externa (sem armazenamento local).";
+        return;
+      }
+      let remaining = seconds;
+      const update = () => {
+        if (remaining <= 0) {
+          clearInterval(countdownTimer);
+          expiryInfo.textContent = "Imagem expirada e removida automaticamente.";
+          return;
+        }
+        const mins = Math.floor(remaining / 60);
+        const secs = remaining % 60;
+        expiryInfo.textContent = `Expira automaticamente em ${mins}m ${String(secs).padStart(2, "0")}s.`;
+        remaining -= 1;
+      };
+      update();
+      countdownTimer = setInterval(update, 1000);
+    }
+
+    function renderResult(data) {
+      clearError();
+      currentFilename = data.filename;
+      currentEngines = data.engines || [];
+
+      localBanner.classList.toggle("hidden", !data.is_local);
+      previewImg.src = currentFilename
+        ? `media/${encodeURIComponent(currentFilename)}`
+        : data.image_url;
+      imageUrlCode.textContent = data.image_url;
+      deleteBtn.classList.toggle("hidden", !currentFilename);
+
+      startCountdown(data.expires_in_seconds);
+
+      enginesGrid.innerHTML = "";
+      for (const engine of currentEngines) {
+        const card = document.createElement("div");
+        card.className = "engine-card";
+
+        const info = document.createElement("div");
+        const title = document.createElement("h3");
+        title.textContent = engine.name;
+        const desc = document.createElement("p");
+        desc.textContent = engine.description;
+        info.append(title, desc);
+
+        const link = document.createElement("a");
+        link.className = "btn";
+        link.href = engine.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = `Buscar no ${engine.name}`;
+
+        card.append(info, link);
+        enginesGrid.appendChild(card);
+      }
+
+      resultSection.classList.remove("hidden");
+      enginesSection.classList.remove("hidden");
+    }
+
+    async function uploadFile(file) {
+      clearError();
+      const formData = new FormData();
+      formData.append("file", file);
+
+      try {
+        const response = await fetch("api/upload", {
+          method: "POST",
+          body: formData,
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          showError(data.error || "Falha ao enviar a imagem.");
+          return;
+        }
+        renderResult(data);
+      } catch (err) {
+        showError("Erro de conexão ao enviar a imagem.");
+      }
+    }
+
+    dropzone.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files && fileInput.files[0]) {
+        uploadFile(fileInput.files[0]);
+        fileInput.value = "";
+      }
+    });
+
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+
+    dropzone.addEventListener("dragleave", () => {
+      dropzone.classList.remove("dragover");
+    });
+
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) {
+        uploadFile(file);
+      }
+    });
+
+    document.addEventListener("paste", (e) => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            uploadFile(file);
+            break;
+          }
+        }
+      }
+    });
+
+    urlForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const url = urlInput.value.trim();
+      if (!url) return;
+
+      try {
+        const response = await fetch("api/from-url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          showError(data.error || "URL inválida.");
+          return;
+        }
+        renderResult(data);
+      } catch (err) {
+        showError("Erro de conexão ao processar a URL.");
+      }
+    });
+
+    copyUrlBtn.addEventListener("click", async () => {
+      const text = imageUrlCode.textContent;
+      if (!text) return;
+      await navigator.clipboard.writeText(text);
+      const original = copyUrlBtn.textContent;
+      copyUrlBtn.textContent = "Copiado!";
+      setTimeout(() => {
+        copyUrlBtn.textContent = original;
+      }, 1500);
+    });
+
+    deleteBtn.addEventListener("click", async () => {
+      if (!currentFilename) return;
+      await fetch(`api/media/${encodeURIComponent(currentFilename)}`, {
+        method: "DELETE",
+      });
+      currentFilename = null;
+      if (countdownTimer) clearInterval(countdownTimer);
+      resultSection.classList.add("hidden");
+      enginesSection.classList.add("hidden");
+    });
+
+    openPrimaryBtn.addEventListener("click", () => {
+      const primary = currentEngines.filter((engine) => engine.primary);
+      for (const engine of primary) {
+        window.open(engine.url, "_blank", "noopener,noreferrer");
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_lists.html" import video_list, category_grid %}
+{% block title %}Tubee{% endblock %}
+{% block content %}
+{% if continue_items %}
+<section class="block">
+  <h2 class="block-title">continuar assistindo</h2>
+  <div class="continue">
+    {% for it in continue_items %}
+    <a class="card" href="/watch/{{ it.video.id }}">
+      <span class="thumb">
+        <img src="/thumb/{{ it.video.id }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+        <i class="bar-fill" style="width: {{ (it.fraction * 100)|round|int }}%"></i>
+      </span>
+      <span class="cname">{{ it.video.title }}</span>
+      <span class="cmeta">{% if it.label %}{{ it.label }} · {% endif %}{{ it.left }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if cat_cards %}
+<section class="block">
+  <h2 class="block-title">biblioteca<small>{{ cat_cards|length }}</small></h2>
+  {{ category_grid(cat_cards, fmt_size=fmt_size) }}
+</section>
+{% endif %}
+
+{% if cat.videos %}
+<section class="block">
+  <h2 class="block-title">vídeos soltos<small>{{ cat.videos|length }}</small></h2>
+  {{ video_list(cat.videos, progress, brief=brief, fmt_dur=fmt_dur, fmt_size=fmt_size) }}
+</section>
+{% endif %}
+
+{% if not cat.children and not cat.videos %}
+<section class="empty-state">
+  {% if videos_dir_ok %}
+  <h1 class="title">nenhum vídeo por aqui ainda</h1>
+  <p>O Tubee está lendo a pasta de vídeos, mas ela está vazia. Coloque lá pastas com vídeos ({{ video_exts }}): cada pasta vira uma categoria.</p>
+  <p class="empty">Em até {{ scan_ttl }} segundos eles aparecem. Depois é só recarregar a página.</p>
+  {% else %}
+  <h1 class="title">não achei a pasta de vídeos</h1>
+  <p>O Tubee procura os vídeos em <code>{{ videos_dir }}</code>, dentro do container, e essa pasta não existe. Ao criar o container, aponte para a pasta do seu HD:</p>
+  <pre>-v /caminho/dos/seus/videos:{{ videos_dir }}:ro</pre>
+  <p class="empty">Com compose, é a linha <code>TUBEE_VIDEOS=</code> do arquivo <code>.env</code>.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,8 @@
+{
+  "id": "ferramentas",
+  "name": "Ferramentas",
+  "description": "Utilitários, foco e escrita",
+  "icon": "✦",
+  "container": "ferramentas",
+  "port": 80
+}

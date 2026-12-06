@@ -1,0 +1,27 @@
+name: salvos
+
+services:
+  salvos:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/salvos:latest
+    container_name: salvos
+    env_file: .env
+    ports:
+      # SALVOS_BIND=127.0.0.1: só este PC (padrão). 0.0.0.0: também o celular na mesma rede.
+      - "${SALVOS_BIND:-127.0.0.1}:${SALVOS_PORT:-8110}:8000"
+    security_opt:
+      - label=disable
+    volumes:
+      # Aqui ficam os artigos salvos (texto, imagens e o banco). É uma pasta comum:
+      # dá para copiar, fazer backup e abrir os arquivos sem o Salvos.
+      - "${SALVOS_DATA:-/media/andb/hd2/Dados/salvos_aqui}:/data"
+    networks:
+      - lab
+    restart: unless-stopped
+
+networks:
+  lab:
+    name: lab
+    external: true   # criada pelo ./lab (ou pelo salvos.sh) se não existir

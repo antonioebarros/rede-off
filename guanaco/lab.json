@@ -1,0 +1,29 @@
+{
+  "id": "guanaco",
+  "name": "Guanaco",
+  "description": "IA local e conversas offline com Ollama",
+  "icon": "✦",
+  "container": "guanaco",
+  "port": 8000,
+  "acoes": [
+    {
+      "id": "modelos",
+      "titulo": "Listar modelos instalados",
+      "descricao": "Mostra quais modelos de IA estão disponíveis no HD.",
+      "comando": "./guanaco.sh modelos"
+    },
+    {
+      "id": "baixar",
+      "titulo": "Baixar modelo de IA",
+      "descricao": "Baixa um modelo novo (ex: llama3.2:1b, qwen2.5:1.5b).",
+      "comando": "./guanaco.sh baixar"
+    },
+    {
+      "id": "atualizar",
+      "titulo": "Atualizar",
+      "descricao": "Reconstrói a imagem e reinicia o serviço.",
+      "comando": "./guanaco.sh update",
+      "interativo": false
+    }
+  ]
+}

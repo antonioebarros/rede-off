@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>O Tempo · rede-off</title>
+  
+  <!-- Fonte Monospace Developer -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+</head>
+<body>
+
+  <div class="app-container">
+    
+    <!-- HEADER (Design alinhado à família Tubee) -->
+    <header class="app-header">
+      <a href="#" class="brand-wrapper">
+        <div class="brand-icon-box">
+          <!-- Ícone estilizado de ampulheta / tempo cósmico -->
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+        </div>
+        <div class="brand-title">
+          otempo
+          <span>rede-off</span>
+        </div>
+      </a>
+
+      <!-- Menu de Abas -->
+      <nav class="nav-tabs">
+        <button class="tab-btn active" data-tab="guardian">
+          <span>🛡️</span> guardião
+        </button>
+        <button class="tab-btn" data-tab="pomodoro">
+          <span>🍅</span> pomodoro
+        </button>
+        <button class="tab-btn" data-tab="history">
+          <span>📊</span> consciência
+        </button>
+        <button class="tab-btn" data-tab="settings">
+          <span>⚙️</span> áudio
+        </button>
+      </nav>
+    </header>
+
+    <!-- PAINEL 1: GUARDIÃO DO TEMPO (Rastreador de Atividades & Limites) -->
+    <main id="panel-guardian" class="panel-card" style="display: flex;">
+      <div class="section-header">
+        <div class="section-title">
+          <span class="dot"></span>
+          monitor de tempo e distrações
+        </div>
+        <div class="brand-tag">atenção consciente</div>
+      </div>
+
+      <!-- Barra de Entrada Rápida (Idêntica ao estilo de busca/download do Tubee) -->
+      <div id="guardian-form-row" class="input-row">
+        <input 
+          type="text" 
+          id="guardian-input-title" 
+          class="input-main" 
+          placeholder="o que você vai fazer agora? (ex: youtube, estudo de python, leitura)" 
+          autocomplete="off"
+        >
+
+        <select id="guardian-select-category" class="select-custom">
+          <option value="distraction">distração / lazer</option>
+          <option value="focus">foco / produtivo</option>
+        </select>
+
+        <select id="guardian-select-limit" class="select-custom">
+          <option value="0">modo livre (sem limite)</option>
+          <option value="5">alarme em 5 min</option>
+          <option value="10">alarme em 10 min</option>
+          <option value="15">alarme em 15 min</option>
+          <option value="20" selected>alarme em 20 min</option>
+          <option value="30">alarme em 30 min</option>
+          <option value="45">alarme em 45 min</option>
+          <option value="60">alarme em 60 min</option>
+        </select>
+
+        <button id="btn-guardian-start" class="btn-primary">
+          iniciar
+        </button>
+      </div>
+
+      <!-- Card de Sessão Ativa (Quando o cronômetro está rodando) -->
+      <div id="guardian-active-card" class="active-tracker-box" style="display: none;">
+        <div class="active-tracker-info">
+          <div id="guardian-active-name" class="active-tracker-name">
+            📺 YouTube <span class="status-badge distraction">distração</span>
+          </div>
+          <div id="guardian-active-meta" class="active-tracker-meta">
+            limite estipulado: 20 minutos
+          </div>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 20px;">
+          <div id="guardian-active-time" class="active-tracker-time">
+            20:00
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <button id="btn-guardian-stop" class="btn-primary">
+              concluir
+            </button>
+            <button id="btn-guardian-cancel" class="btn-secondary danger">
+              descartar
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Resumo rápido das últimas atividades -->
+      <div class="section-header" style="margin-top: 8px;">
+        <div class="section-title">
+          atividades recentes do dia
+        </div>
+        <button id="btn-quick-view-history" class="btn-secondary" onclick="document.querySelector('[data-tab=\'history\']').click()">
+          ver relatório completo
+        </button>
+      </div>
+
+      <div id="guardian-quick-list" class="history-list">
+        <!-- Renderizado dinamicamente -->
+      </div>
+    </main>
+
+    <!-- PAINEL 2: RELÓGIO POMODORO -->
+    <section id="panel-pomodoro" class="panel-card" style="display: none;">
+      <div class="section-header">
+        <div class="section-title">
+          <span class="dot"></span>
+          relógio pomodoro
+        </div>
+        <div class="brand-tag">técnica de foco</div>
+      </div>
+
+      <!-- Seleção de Modo do Pomodoro -->
+      <div class="pomodoro-controls-mode">
+        <button class="mode-pill active" data-mode="focus">foco (25m)</button>
+        <button class="mode-pill" data-mode="shortBreak">pausa curta (5m)</button>
+        <button class="mode-pill" data-mode="longBreak">pausa longa (15m)</button>
+      </div>
+
+      <!-- Display do Relógio -->
+      <div class="clock-display-wrapper">
+        <div id="pomodoro-digits" class="clock-digits">25:00</div>
+        <div id="pomodoro-label" class="clock-label">foco profundo</div>
+        
+        <div class="pomodoro-progress-bar">
+          <div id="pomodoro-progress-fill" class="pomodoro-progress-fill"></div>
+        </div>
+
+        <div class="clock-actions">
+          <button id="btn-pomodoro-start" class="btn-primary" style="min-width: 130px;">
+            iniciar
+          </button>
+          <button id="btn-pomodoro-reset" class="btn-secondary">
+            reiniciar
+          </button>
+          <button id="btn-pomodoro-skip" class="btn-secondary">
+            pular
+          </button>
+        </div>
+
+        <!-- Indicador de Ciclos (4 pomodoros = 1 ciclo completo) -->
+        <div class="cycle-dots-container" title="Ciclo atual de pomodoros (4 para pausa longa)">
+          <div class="cycle-dot"></div>
+          <div class="cycle-dot"></div>
+          <div class="cycle-dot"></div>
+          <div class="cycle-dot"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAINEL 3: HISTÓRICO & CONSCIÊNCIA TEMPORAL -->
+    <section id="panel-history" class="panel-card" style="display: none;">
+      <div class="section-header">
+        <div class="section-title">
+          <span class="dot"></span>
+          painel de consciência temporal
+        </div>
+        <button id="btn-clear-history" class="btn-secondary danger">
+          limpar histórico
+        </button>
+      </div>
+
+      <!-- Grid de Estatísticas do Dia -->
+      <div class="analytics-grid">
+        <div class="stat-card">
+          <div class="stat-label">tempo total registrado hoje</div>
+          <div id="stat-total-time" class="stat-value cyan">0m</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">tempo em foco / produção</div>
+          <div id="stat-focus-time" class="stat-value focus">0m</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">tempo em distrações / lazer</div>
+          <div id="stat-distraction-time" class="stat-value distraction">0m</div>
+        </div>
+      </div>
+
+      <!-- Barra de Equilíbrio Temporal -->
+      <div class="ratio-bar-wrapper">
+        <div class="ratio-legend">
+          <span id="ratio-legend-focus">foco: 0%</span>
+          <span id="ratio-legend-distraction">distração: 0%</span>
+        </div>
+        <div class="ratio-bar">
+          <div id="ratio-fill-focus" class="ratio-fill-focus" style="width: 0%;"></div>
+          <div id="ratio-fill-distraction" class="ratio-fill-distraction" style="width: 0%;"></div>
+        </div>
+      </div>
+
+      <!-- Lista de Atividades (Layout idêntico ao Tubee downloads) -->
+      <div class="section-header" style="margin-top: 10px;">
+        <div class="section-title">atividades registradas</div>
+      </div>
+
+      <div id="history-list" class="history-list">
+        <!-- Renderizado dinamicamente pelo history.js -->
+      </div>
+    </section>
+
+    <!-- PAINEL 4: ÁUDIO & CONFIGURAÇÕES -->
+    <section id="panel-settings" class="panel-card" style="display: none;">
+      <div class="section-header">
+        <div class="section-title">
+          <span class="dot"></span>
+          sons e alertas suaves
+        </div>
+        <div class="brand-tag">personalização</div>
+      </div>
+
+      <div class="audio-settings-box">
+        <div class="audio-row">
+          <div>
+            <div style="font-weight: 600; color: #fff;">som do alarme</div>
+            <div style="font-size: 11px; color: var(--text-faint);">escolha um timbre suave que não agrida os ouvidos</div>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <select id="select-sound-type" class="select-custom">
+              <option value="zen">sino zen (tigela tibetana 432hz)</option>
+              <option value="marimba">marimba suave (dó-mi-sol)</option>
+              <option value="chime">chime cristalino</option>
+              <option value="pulse">pulso calmo</option>
+              <option value="custom">meu som personalizado</option>
+            </select>
+            <button id="btn-test-sound" class="btn-secondary">
+              ouvir teste
+            </button>
+          </div>
+        </div>
+
+        <!-- Volume -->
+        <div class="audio-row">
+          <div>
+            <div style="font-weight: 600; color: #fff;">volume do alarme</div>
+            <div style="font-size: 11px; color: var(--text-faint);">intensidade do aviso sonoro</div>
+          </div>
+          <div class="slider-container">
+            <input type="range" id="slider-sound-volume" class="slider-custom" min="5" max="100" value="80">
+            <span id="label-sound-volume" style="font-size: 12px; font-variant-numeric: tabular-nums; min-width: 38px;">80%</span>
+          </div>
+        </div>
+
+        <!-- Som Próprio (Custom Audio Upload) -->
+        <div class="audio-row" style="padding-top: 10px; border-top: 1px solid var(--border-subtle);">
+          <div>
+            <div style="font-weight: 600; color: #fff;">usar meu próprio som</div>
+            <div id="custom-audio-status" style="font-size: 11px; color: var(--accent-cyan);">nenhum arquivo personalizado carregado</div>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <label for="input-audio-file" class="custom-file-label">
+              <span>📁</span> carregar áudio (.mp3, .wav)
+            </label>
+            <input type="file" id="input-audio-file" accept="audio/*" style="display: none;">
+            <button id="btn-remove-custom-audio" class="btn-secondary danger" style="display: none;">
+              remover
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FOOTER (Idêntico ao padrão yt-dlp do Tubee) -->
+    <footer class="app-footer">
+      otempo v1.0.0 · rede-off
+    </footer>
+
+  </div>
+
+  <!-- MODAL DE ALARME / TEMPO ESGOTADO -->
+  <div id="alarm-overlay" class="alarm-overlay" style="display: none;">
+    <div class="alarm-modal">
+      <div class="alarm-icon-pulse">
+        ⏱️
+      </div>
+      <h2 id="alarm-modal-title">Tempo Esgotado!</h2>
+      <p id="alarm-modal-desc">Seu período limite terminou. Hora de quebrar o ciclo e retomar o foco.</p>
+      
+      <div class="alarm-modal-actions">
+        <button id="btn-alarm-snooze" class="btn-secondary" style="display: none;">
+          +5 minutos
+        </button>
+        <button id="btn-alarm-dismiss" class="btn-primary">
+          entendido
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCRIPTS MODULARES -->
+  <script src="js/storage.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/pomodoro.js"></script>
+  <script src="js/guardian.js"></script>
+  <script src="js/history.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

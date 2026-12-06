@@ -1,0 +1,29 @@
+# O proxy (nginx) da internet off. Quem liga e desliga isto é o comando  ./lab
+# (ele também gera a pasta generated/ que este container lê).
+name: lab
+
+services:
+  gateway:
+    image: docker.io/library/nginx:stable-alpine
+    container_name: lab-gateway
+    # Fedora/Bazzite (SELinux): sem isto o container não lê as pastas montadas
+    # (principalmente quando o lab está num HD externo).
+    security_opt:
+      - label=disable
+    ports:
+      # LAB_BIND=127.0.0.1 -> só este computador (padrão, mais seguro)
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT:-8080}:80"
+      # Endereço da VPN (LAB_VPN_BIND=10.8.0.1 no .env). Sem VPN, este fica num
+      # endereço interno do computador (127.0.0.2) e não expõe nada.
+      - "${LAB_VPN_BIND:-127.0.0.2}:${LAB_VPN_PORT:-8080}:80"
+    volumes:
+      - ./generated/conf:/etc/nginx/conf.d:ro
+      - ./generated/html:/usr/share/nginx/html:ro
+    networks:
+      - lab
+    restart: unless-stopped
+
+networks:
+  lab:
+    name: lab
+    external: true   # o ./lab cria esta rede sozinho

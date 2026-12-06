@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Cofre · Tubee{% endblock %}
+{% block content %}
+<section class="vault">
+  {% if mode == "setup" %}
+  <h1 class="title">criar cofre</h1>
+  <p class="vault-help">Escolha um PIN. Pastas que tiverem dentro um arquivo chamado <code>.oculto</code> somem do Tubee e só aparecem depois que você digita o PIN.</p>
+  <form class="stack" method="post" action="/vault/setup" autocomplete="off">
+    <input type="password" name="pin" placeholder="PIN (mínimo 6 caracteres)" minlength="6" maxlength="64" autofocus required aria-label="PIN">
+    <input type="password" name="again" placeholder="repita o PIN" maxlength="64" required aria-label="Repita o PIN">
+    <button class="btn btn-primary" type="submit">criar</button>
+  </form>
+  {% if error == "short" %}<p class="vault-msg">Use pelo menos 6 caracteres.</p>
+  {% elif error == "mismatch" %}<p class="vault-msg">Os dois PINs são diferentes.</p>
+  {% elif error == "write" %}<p class="vault-msg">Não consegui salvar o PIN. Confira se a pasta <code>data</code> aceita escrita.</p>{% endif %}
+  <p class="vault-help">O cofre esconde de curiosos, não de especialistas. Ele não substitui uma senha de verdade.</p>
+  {% else %}
+  <h1 class="title">cofre</h1>
+  <form method="post" action="/vault/unlock" autocomplete="off">
+    <input type="password" name="pin" placeholder="PIN" maxlength="64" autofocus required aria-label="PIN">
+    <button class="btn btn-primary" type="submit">abrir</button>
+  </form>
+  {% if error == "bad" %}<p class="vault-msg">PIN incorreto.</p>
+  {% elif error == "wait" %}<p class="vault-msg">Tentativas demais. Aguarde um minuto.</p>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

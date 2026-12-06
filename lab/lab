@@ -1,0 +1,2153 @@
+#!/usr/bin/env python3
+"""lab: a central da sua "internet off".
+
+Liga, desliga e mostra o estado de todos os serviços (Tubee, Radio X, Livrex...)
+e mantém a página inicial e o proxy (nginx) atualizados.
+
+Como um serviço entra aqui: uma pasta com um arquivo lab.json e um compose.yaml.
+O lab procura essas pastas ao lado da pasta "lab" (e nas que você adicionar com
+"lab add"). Só usa o Python que já vem no Linux; não precisa instalar nada.
+
+    ./lab              mostra o estado de tudo
+    ./lab ajuda        lista os comandos
+
+Para outros programas (como a janela gráfica): status, doctor, backup --listar,
+instalar --plano e vpn list/show/add aceitam --json. Veja o LEIA-ME.md.
+"""
+import contextlib
+import html
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+VERSAO = "0.9"
+HERE = Path(__file__).resolve().parent
+# No Debian o PATH de um usuário comum não inclui /usr/sbin (onde moram o ufw, o sysctl...).
+for _d in ("/usr/local/sbin", "/usr/sbin", "/sbin"):
+    if _d not in os.environ.get("PATH", "").split(":"):
+        os.environ["PATH"] = os.environ.get("PATH", "") + ":" + _d
+ROOT = HERE.parent
+GEN_CONF = HERE / "generated" / "conf"
+GEN_HTML = HERE / "generated" / "html"
+PATHS_FILE = HERE / "paths.txt"
+NETWORK = "lab"
+GATEWAY = "lab-gateway"
+
+# ---------- aparência ----------
+if sys.stdout.isatty() and not os.environ.get("NO_COLOR"):
+    B, D, G, Y, R, Z = "\033[1m", "\033[2m", "\033[32m", "\033[33m", "\033[31m", "\033[0m"
+else:
+    B = D = G = Y = R = Z = ""
+
+
+def say(msg=""):
+    print(msg)
+
+
+def ok(msg):
+    print(f"{G}✔{Z} {msg}")
+
+
+def warn(msg):
+    print(f"{Y}!{Z} {msg}", file=sys.stderr)
+
+
+def fail(msg):
+    print(f"{R}✘{Z} {msg}", file=sys.stderr)
+
+
+def die(msg, code=1):
+    fail(msg)
+    sys.exit(code)
+
+
+# ---------- configuração (lab/.env) ----------
+def read_env():
+    cfg = {}
+    f = HERE / ".env"
+    if f.exists():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            cfg[k.strip()] = v.strip().strip("'\"")
+    return cfg
+
+
+def settings():
+    cfg = read_env()
+    port = cfg.get("LAB_PORT", "8080")
+    if not port.isdigit() or not (1024 <= int(port) <= 65535):
+        die(f"LAB_PORT inválida no lab/.env: '{port}' (use um número de 1024 a 65535).")
+    vpn_port = cfg.get("LAB_VPN_PORT", port)
+    if not vpn_port.isdigit() or not (1 <= int(vpn_port) <= 65535):
+        die(f"LAB_VPN_PORT inválida no lab/.env: '{vpn_port}'.")
+    vpn_port = int(vpn_port)
+    return {
+        "port": int(port),
+        "bind": cfg.get("LAB_BIND", "127.0.0.1"),
+        "vpn_bind": cfg.get("LAB_VPN_BIND", ""),
+        "vpn_port": vpn_port,
+        "domain": cfg.get("LAB_DOMAIN", "localhost"),
+    }
+
+
+# ---------- DNS da VPN (nomes .lab) ----------
+VPN_DOMAIN = "lab"
+DNS_CONTAINER = "lab-dns"
+GEN_DNS = HERE / "generated" / "dns"
+DNS_COMPOSE = HERE / "generated" / "compose.dns.yaml"
+
+DNS_CONTAINERFILE = """FROM docker.io/library/alpine:3
+RUN apk add --no-cache dnsmasq
+ENTRYPOINT ["dnsmasq", "--keep-in-foreground", "--log-facility=-", "--conf-file=/etc/lab-dns/lab.conf"]
+"""
+
+DNS_COMPOSE_YAML = """# GERADO pelo comando lab. Não edite à mão.
+services:
+  dns:
+    build: ./dns
+    image: localhost/lab-dns:1
+    container_name: lab-dns
+    # Fedora/Bazzite (SELinux): sem isto o container não lê a pasta montada.
+    security_opt:
+      - label=disable
+    ports:
+      - "@@BIND@@:53:53/udp"
+      - "@@BIND@@:53:53/tcp"
+    volumes:
+      - ./dns:/etc/lab-dns:ro
+    restart: unless-stopped
+"""
+
+
+def dns_upstreams():
+    """Servidores de nomes do computador (para quem não é .lab), sem os locais (127.x)."""
+    for f in ("/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"):
+        try:
+            linhas = Path(f).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        ups = []
+        for ln in linhas:
+            p = ln.split()
+            if len(p) >= 2 and p[0] == "nameserver" and not p[1].startswith("127.") and p[1] != "::1":
+                ups.append(p[1])
+        if ups:
+            return ups
+    return []
+
+
+def write_dns_files(cfg):
+    GEN_DNS.mkdir(parents=True, exist_ok=True)
+    conf = ["# GERADO pelo comando lab. Não edite à mão.",
+            "user=root", "no-resolv", "no-hosts", "cache-size=1000",
+            f"address=/{VPN_DOMAIN}/{cfg['vpn_bind']}"]
+    conf += [f"server={u}" for u in dns_upstreams()]
+    (GEN_DNS / "lab.conf").write_text("\n".join(conf) + "\n", encoding="utf-8")
+    (GEN_DNS / "Containerfile").write_text(DNS_CONTAINERFILE, encoding="utf-8")
+    DNS_COMPOSE.write_text(DNS_COMPOSE_YAML.replace("@@BIND@@", cfg["vpn_bind"]), encoding="utf-8")
+
+
+# ---------- Podman ----------
+ENGINE = None
+COMPOSE = None
+
+
+def need_engine():
+    global ENGINE, COMPOSE
+    if ENGINE:
+        return
+    if shutil.which("podman"):
+        ENGINE = "podman"
+        if subprocess.run(["podman", "compose", "version"], capture_output=True).returncode == 0:
+            COMPOSE = ["podman", "compose"]
+        elif shutil.which("podman-compose"):
+            COMPOSE = ["podman-compose"]
+    elif shutil.which("docker"):
+        ENGINE = "docker"
+        if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode == 0:
+            COMPOSE = ["docker", "compose"]
+    if not ENGINE:
+        die("Não encontrei o Podman. Instale o Podman e o podman-compose:  " + dica_instalar(["podman", "compose"]))
+    if not COMPOSE:
+        die("Falta o compose. Instale o podman-compose:  " + dica_instalar(["compose"]))
+
+
+# ---------- instalar o que falta (Debian/Ubuntu: apt; Bazzite: Homebrew) ----------
+PACOTES_APT = {"podman": "podman", "compose": "podman-compose", "wg": "wireguard-tools"}
+NOMES_FERRAMENTAS = {"podman": "Podman", "compose": "podman-compose", "wg": "WireGuard (wireguard-tools)"}
+
+
+def gerenciador_pacotes():
+    """'apt' (Debian, Ubuntu e derivados), 'brew' (Homebrew) ou None."""
+    if shutil.which("apt-get") and Path("/etc/debian_version").exists():
+        return "apt"
+    if shutil.which("brew"):
+        return "brew"
+    return None
+
+
+def ferramentas_faltando():
+    """O que falta entre: podman, compose, wg. Confere de novo a cada chamada."""
+    global ENGINE, COMPOSE
+    ENGINE = COMPOSE = None
+    faltam = []
+    if not (shutil.which("podman") or shutil.which("docker")):
+        faltam += ["podman", "compose"]
+    else:
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                need_engine()
+            except SystemExit:
+                if not COMPOSE:
+                    faltam.append("compose")
+    if not shutil.which("wg"):
+        faltam.append("wg")
+    return faltam
+
+
+def dica_instalar(faltam=None):
+    """O comando para o terminal, conforme a distro."""
+    faltam = faltam or ["podman", "compose", "wg"]
+    mgr = gerenciador_pacotes()
+    if mgr == "apt":
+        return "sudo apt install " + " ".join(PACOTES_APT[x] for x in faltam)
+    if mgr == "brew" and faltam == ["compose"]:
+        return "brew install podman-compose"
+    return "instale os pacotes do seu sistema: " + ", ".join(PACOTES_APT[x] for x in faltam)
+
+
+def instalar_ferramentas():
+    """Instala o que falta (Podman, podman-compose, WireGuard). No apt pede a senha uma vez só."""
+    faltam = ferramentas_faltando()
+    if not faltam:
+        ok("Tudo encontrado.")
+        return
+    nomes = ", ".join(NOMES_FERRAMENTAS[x] for x in faltam)
+    mgr = gerenciador_pacotes()
+    if mgr == "apt":
+        pacotes = [PACOTES_APT[x] for x in faltam]
+        say(f"Vou instalar pelo apt: {', '.join(pacotes)} (precisa de internet e da senha de administrador).")
+        rc = como_admin([
+            ["sh", "-c", "apt-get update || true"],
+            ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", *pacotes],
+        ])
+        if rc != 0:
+            die(f"Não consegui instalar pelo apt (sem internet?). No terminal:  {dica_instalar(faltam)}")
+    elif mgr == "brew" and faltam == ["compose"]:
+        if run(["brew", "install", "podman-compose"]) != 0:
+            die("Não consegui instalar o podman-compose (sem internet?).")
+    else:
+        die(f"Faltam: {nomes}. {dica_instalar(faltam)}")
+    ainda = ferramentas_faltando()
+    if ainda:
+        die("Instalei, mas ainda falta: " + ", ".join(NOMES_FERRAMENTAS[x] for x in ainda))
+    ok("Ferramentas instaladas.")
+
+
+def _ufw_ativo():
+    """O firewall ufw (Debian/Ubuntu) está ligado? Dá para saber sem senha."""
+    if not shutil.which("ufw"):
+        return False
+    try:
+        return subprocess.run(["systemctl", "is-active", "--quiet", "ufw"]).returncode == 0
+    except OSError:
+        return False
+
+
+def run(cmd, cwd=None, quiet=False):
+    """Roda um comando; devolve o código de saída."""
+    if quiet:
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True).returncode
+    return subprocess.run(cmd, cwd=cwd).returncode
+
+
+def out(cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def ensure_network():
+    need_engine()
+    if run([ENGINE, "network", "inspect", NETWORK], quiet=True) != 0:
+        if run([ENGINE, "network", "create", NETWORK], quiet=True) != 0:
+            die(f"Não consegui criar a rede '{NETWORK}'.")
+        ok(f"Rede '{NETWORK}' criada.")
+
+
+def container_state(name):
+    """running, exited, created... (vazio se o container não existe)."""
+    need_engine()
+    return out([ENGINE, "inspect", "-f", "{{.State.Status}}", name])
+
+
+def network_dns():
+    """IP do DNS da rede 'lab' (é por ele que o nginx acha os containers pelo nome)."""
+    override = os.environ.get("LAB_DNS")
+    if override:
+        return override
+    need_engine()
+    if ENGINE == "docker":
+        return "127.0.0.11"
+    raw = out([ENGINE, "network", "inspect", NETWORK])
+    try:
+        info = json.loads(raw)
+        if isinstance(info, list):
+            info = info[0]
+        subnets = info.get("subnets") or info.get("Subnets") or []
+        for s in subnets:
+            gw = s.get("gateway") or s.get("Gateway")
+            if gw and ":" not in gw:
+                return gw
+    except (ValueError, IndexError, AttributeError):
+        pass
+    die("Não consegui descobrir o DNS da rede 'lab'. Rode: podman network inspect lab")
+
+
+# ---------- descoberta dos serviços ----------
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+
+def extra_paths():
+    if not PATHS_FILE.exists():
+        return []
+    paths = []
+    for line in PATHS_FILE.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            paths.append(Path(os.path.expanduser(line)))
+    return paths
+
+
+def load_service(folder):
+    f = folder / "lab.json"
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except ValueError as e:
+        warn(f"{f}: JSON inválido ({e}). Ignorando.")
+        return None
+    sid = str(data.get("id", "")).strip()
+    if not ID_RE.match(sid):
+        warn(f"{f}: 'id' precisa ter só letras minúsculas, números e '-'. Ignorando.")
+        return None
+    port = data.get("port", 8000)
+    if not isinstance(port, int) or not (1 <= port <= 65535):
+        warn(f"{f}: 'port' inválida. Ignorando.")
+        return None
+    # Ações do serviço (padrão): comandos do próprio serviço, com nome e título, que a janela lista.
+    acoes, usados = [], set()
+    for a in (data.get("acoes") or []):
+        aid = str(a.get("id", "")).strip() if isinstance(a, dict) else ""
+        cmd = str(a.get("comando", "")).strip() if isinstance(a, dict) else ""
+        if not ID_RE.match(aid) or not cmd:
+            warn(f"{f}: ação inválida (precisa de 'id' com letras minúsculas/números/'-' e de 'comando'). Ignorando esta ação.")
+            continue
+        if aid in usados:
+            warn(f"{f}: ação '{aid}' repetida. Ignorando a repetição.")
+            continue
+        usados.add(aid)
+        acoes.append({"id": aid, "titulo": str(a.get("titulo", aid)), "descricao": str(a.get("descricao", "")),
+                      "comando": cmd, "interativo": bool(a.get("interativo", True))})
+    setup = str(data.get("setup", "")).strip()
+    if setup and "configurar" not in usados:   # o campo antigo "setup" vira a ação "configurar"
+        acoes.insert(0, {"id": "configurar", "titulo": "Configurar", "descricao": "Configuração do serviço",
+                         "comando": setup, "interativo": True})
+    return {
+        "id": sid,
+        "acoes": acoes,
+        "name": str(data.get("name", sid)),
+        "description": str(data.get("description", "")),
+        "icon": str(data.get("icon", "●")),
+        "container": str(data.get("container", sid)),
+        "port": port,
+        "setup": next((a["comando"] for a in acoes if a["id"] == "configurar"), ""),
+        "compose": str(data.get("compose", "compose.yaml")),
+        "dir": folder,
+    }
+
+
+def find_services():
+    candidates = [p for p in sorted(ROOT.iterdir()) if p.is_dir() and p != HERE]
+    candidates += extra_paths()
+    services, seen = [], set()
+    for folder in candidates:
+        if not (folder / "lab.json").exists():
+            continue
+        s = load_service(folder)
+        if not s:
+            continue
+        if s["id"] in seen:
+            warn(f"Serviço '{s['id']}' repetido em {folder}. Ignorando este.")
+            continue
+        seen.add(s["id"])
+        services.append(s)
+    return services
+
+
+def pick(services, ids):
+    if not ids:
+        return services
+    by_id = {}
+    for s in services:
+        by_id[s["id"]] = s
+        if s["id"] == "pirata":
+            by_id["radiox"] = s
+        elif s["id"] == "legal":
+            by_id["livrex"] = s
+    chosen = []
+    for i in ids:
+        if i not in by_id:
+            die(f"Não conheço o serviço '{i}'. Os que existem: {', '.join(s['id'] for s in services) or '(nenhum)'}")
+        chosen.append(by_id[i])
+    return chosen
+
+
+# ---------- arquivos gerados: nginx + página inicial ----------
+NGINX_HEAD = """\
+# GERADO pelo comando "lab". Não edite à mão: será sobrescrito no próximo "lab sync".
+resolver {dns} valid=5s ipv6=off;
+
+map $http_upgrade $connection_upgrade {{
+    default upgrade;
+    ''      close;
+}}
+
+# Página inicial: o endereço do próprio lab (lab, localhost ou IP) cai aqui.
+# Qualquer outro nome (ex.: um site da internet apontando o domínio dele para 127.0.0.1,
+# o ataque "DNS rebinding") é cortado sem resposta.
+server {{
+    listen 80 default_server;
+    server_name _;
+    if ($host !~* "^(lab|localhost|[0-9.]+)$") {{ return 444; }}
+    root /usr/share/nginx/html;
+    index index.html;
+    location / {{ try_files $uri /index.html; }}
+{status}
+    location @parado {{
+        add_header Cache-Control "no-store" always;
+        return 503;
+    }}
+}}
+"""
+
+# Usado pela página inicial para mostrar "ligado" / "parado" em cada cartão.
+# Responde 503 quando o serviço não está rodando; qualquer outra resposta = ligado.
+NGINX_STATUS = """
+    location = /_estado/{id} {{
+        set $upstream http://{container}:{port};
+        proxy_pass $upstream;
+        proxy_set_header Host $http_host;
+        proxy_connect_timeout 1s;
+        proxy_read_timeout 5s;
+        proxy_buffering off;
+        add_header Cache-Control "no-store" always;
+        error_page 502 504 =503 @parado;
+    }}
+"""
+
+NGINX_SERVICE = """
+# {name}
+server {{
+    listen 80;
+    server_name {names};
+
+    location / {{
+        # Variável + resolver: o nginx só procura o container na hora do acesso.
+        # Assim ele sobe mesmo com serviços parados.
+        set $upstream http://{container}:{port};
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        # Vídeo e música: nada de guardar o arquivo no meio do caminho.
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        client_max_body_size 0;
+    }}
+
+    error_page 502 503 504 /down.html;
+    location = /down.html {{
+        internal;
+        root /usr/share/nginx/html;
+    }}
+}}
+"""
+
+PAGE_STYLE = """
+:root{color-scheme:dark;--bg:#0b0c0e;--card:#14161a;--line:#23262c;--fg:#e8e9eb;--mut:#8a8f98;--acc:#56d28b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;
+  min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:6vh 20px}
+main{width:100%;max-width:880px}
+h1{font:600 28px ui-monospace,monospace;margin:0 0 4px}h1 span{color:var(--acc)}
+p.sub{color:var(--mut);margin:0 0 32px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+a.card{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:18px;text-decoration:none;color:inherit;transition:border-color .15s,transform .15s}
+a.card:hover,a.card:focus-visible{border-color:var(--acc);transform:translateY(-2px);outline:none}
+.ic{font-size:28px;line-height:1}.nm{font-weight:600;margin:10px 0 2px}.ds{color:var(--mut);font-size:14px}
+footer{margin-top:40px;color:var(--mut);font-size:13px}code{font-family:ui-monospace,monospace}
+"""
+
+
+ICON_PATHS = {
+    "livrex": '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/>',
+    "legal": '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/>',
+    "radiox": '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    "pirata": '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    "salvos": '<path d="M6 3h12v18l-6-4-6 4z"/>',
+    "guanaco": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    "tubee": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
+    "teletransporte": '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    "wiki": '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+}
+
+HOME_TEMPLATE = """<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>internet off</title><style>
+:root{color-scheme:dark;--bg:#0b0c0e;--card:#14161a;--line:#23262c;--fg:#e8e9eb;--mut:#8a8f98;--acc:#56d28b;--warn:#e0a84a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;min-height:100vh;
+  padding:28px clamp(16px,4vw,48px) 40px}
+.wrap{max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:32px}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.logo{font:600 22px ui-monospace,monospace}.logo span{color:var(--acc)}
+.badge{display:flex;align-items:center;gap:10px;border:1px solid var(--line);background:var(--card);
+  border-radius:16px;padding:8px 16px;font-size:14px;color:var(--mut)}
+.badge svg{flex:none}
+h1{margin:0;font-size:clamp(26px,7vw,34px);font-weight:600}
+p.sub{margin:4px 0 0;color:var(--mut)}
+.search{position:relative;max-width:720px;margin-top:20px}
+.search svg{position:absolute;left:16px;top:15px}
+.search input{width:100%;height:48px;padding:0 16px 0 44px;background:var(--card);border:1px solid var(--line);
+  border-radius:12px;color:var(--fg);font:inherit}
+.search input:focus{border-color:var(--acc);outline:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+a.card{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;
+  text-decoration:none;color:inherit;transition:border-color .15s,transform .15s}
+a.card:hover,a.card:focus-visible{border-color:var(--acc);transform:translateY(-2px);outline:none}
+a.card[hidden]{display:none}
+.top{display:flex;justify-content:space-between;align-items:flex-start;min-height:28px}
+.ic{font-size:28px;line-height:1}
+.nm{font-weight:600;margin:12px 0 2px}.ds{color:var(--mut);font-size:14px}
+.st{display:none;align-items:center;gap:6px;font-size:13px;color:var(--mut)}
+.st i{width:8px;height:8px;border-radius:50%;background:currentColor}
+.st[data-s]{display:flex}
+.st[data-s=on]{color:var(--acc)}.st[data-s=off]{color:var(--warn)}
+.vazio{color:var(--mut)}
+footer{color:var(--mut);font-size:13px}code{font-family:ui-monospace,monospace;color:var(--fg)}
+</style></head>
+<body><div class="wrap">
+<header>
+<div class="logo">internet<span>_</span>off</div>
+<div class="badge">@@BADGE@@</div>
+</header>
+<main>
+<h1 id="oi">Olá</h1>
+<p class="sub">O que eu escolhi ter aqui.</p>
+<div class="search">
+<label class="sr" for="busca">Buscar serviço</label>
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8a8f98" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+<input id="busca" type="search" placeholder="Buscar serviço" autocomplete="off">
+</div>
+</main>
+<section class="grid" id="grade" aria-label="Serviços">
+@@CARDS@@
+</section>
+<footer>Serviço parado? No terminal: <code>lab up</code> · Novo serviço: <code>lab add pasta</code></footer>
+</div>
+<script>
+(function () {
+  var h = new Date().getHours();
+  document.getElementById("oi").textContent = h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite";
+
+  var cards = [].slice.call(document.querySelectorAll("a.card"));
+
+  // Abriu por *.localhost (no computador)? os links ficam .localhost. Senão (VPN), ficam .lab.
+  var dom = "@@DOMAIN@@", host = location.hostname;
+  var base = (host === dom || host.slice(-(dom.length + 1)) === "." + dom) ? dom : "lab";
+  cards.forEach(function (c) {
+    c.href = location.protocol + "//" + c.getAttribute("data-id") + "." + base +
+             (location.port ? ":" + location.port : "") + "/";
+  });
+
+  function mostrar(card, ligado) {
+    var st = card.querySelector(".st");
+    st.setAttribute("data-s", ligado ? "on" : "off");
+    st.querySelector("b").textContent = ligado ? "ligado" : "parado";
+  }
+  function checar() {
+    cards.forEach(function (card) {
+      fetch("/_estado/" + card.getAttribute("data-id"), { cache: "no-store" })
+        .then(function (r) { mostrar(card, r.status !== 503); })
+        .catch(function () { mostrar(card, false); });
+    });
+  }
+  checar();
+  setInterval(checar, 10000);
+
+  var busca = document.getElementById("busca");
+  function visiveis() {
+    return cards.filter(function (c) { return !c.hidden; });
+  }
+  busca.addEventListener("input", function () {
+    var q = busca.value.trim().toLowerCase();
+    cards.forEach(function (c) { c.hidden = q && c.getAttribute("data-q").indexOf(q) === -1; });
+  });
+  busca.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && visiveis().length) { location.href = visiveis()[0].href; }
+  });
+})();
+</script></body></html>
+"""
+
+LOCK_SVG = (
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#56d28b" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>'
+)
+
+
+def render_home(services, cfg):
+    cards = []
+    for s in services:
+        url = f"http://{s['id']}.{cfg['domain']}:{cfg['port']}/"
+        path = ICON_PATHS.get(s["id"])
+        if path:
+            icon = (
+                '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#e8e9eb" '
+                f'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{path}</svg>'
+            )
+        else:
+            icon = f'<span class="ic" aria-hidden="true">{html.escape(s["icon"])}</span>'
+        busca = html.escape(f"{s['name']} {s['description']}".lower(), quote=True)
+        cards.append(
+            f'<a class="card" data-id="{html.escape(s["id"])}" data-q="{busca}" href="{html.escape(url)}">'
+            f'<div class="top">{icon}<span class="st"><i></i><b></b></span></div>'
+            f'<div class="nm">{html.escape(s["name"])}</div>'
+            f'<div class="ds">{html.escape(s["description"])}</div></a>'
+        )
+    body = "\n".join(cards) if cards else '<p class="vazio">Nenhum serviço encontrado ainda.</p>'
+    if cfg.get("vpn_bind") and cfg["bind"] in ("127.0.0.1", "localhost", "::1"):
+        badge = f"{LOCK_SVG}<span>Acesso: este computador e a sua VPN</span>"
+    elif cfg["bind"] in ("127.0.0.1", "localhost", "::1"):
+        badge = f"{LOCK_SVG}<span>Acesso: só neste computador</span>"
+    else:
+        badge = "<span>Acesso: rede local</span>"
+    return (HOME_TEMPLATE.replace("@@BADGE@@", badge).replace("@@CARDS@@", body)
+            .replace("@@DOMAIN@@", cfg["domain"]))
+
+
+def render_down():
+    return f"""<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Serviço parado</title><style>{PAGE_STYLE}</style></head>
+<body><main>
+<h1>parado<span>_</span></h1>
+<p class="sub">Este serviço não está rodando agora.</p>
+<p>No terminal, rode: <code id="cmd">lab up</code></p>
+<p><a href="/" id="home" style="color:var(--acc)">Voltar para o início</a></p>
+</main>
+<script>
+var id = location.hostname.split(".")[0];
+document.getElementById("cmd").textContent = "lab up " + id;
+document.getElementById("home").href = "http://" + location.host.replace(id + ".", "") + "/";
+</script></body></html>
+"""
+
+
+def sync(services=None, quiet=False):
+    """Gera nginx.conf + páginas e manda o nginx recarregar (se estiver no ar)."""
+    cfg = settings()
+    services = find_services() if services is None else services
+    GEN_CONF.mkdir(parents=True, exist_ok=True)
+    GEN_HTML.mkdir(parents=True, exist_ok=True)
+    status_entries = []
+    for s in services:
+        status_entries.append(NGINX_STATUS.format(id=s["id"], container=s["container"], port=s["port"]))
+        if s["id"] == "pirata":
+            status_entries.append(NGINX_STATUS.format(id="radiox", container=s["container"], port=s["port"]))
+        elif s["id"] == "legal":
+            status_entries.append(NGINX_STATUS.format(id="livrex", container=s["container"], port=s["port"]))
+    status = "".join(status_entries)
+    conf = NGINX_HEAD.format(dns=network_dns(), status=status)
+    for s in services:
+        domain_list = [f"{s['id']}.{cfg['domain']}", f"{s['id']}.{VPN_DOMAIN}"]
+        if s["id"] == "pirata":
+            domain_list += [f"radiox.{cfg['domain']}", f"radiox.{VPN_DOMAIN}"]
+        elif s["id"] == "legal":
+            domain_list += [f"livrex.{cfg['domain']}", f"livrex.{VPN_DOMAIN}"]
+        names = " ".join(dict.fromkeys(domain_list))
+        conf += NGINX_SERVICE.format(
+            name=s["name"], id=s["id"], names=names, container=s["container"], port=s["port"]
+        )
+    (GEN_CONF / "default.conf").write_text(conf, encoding="utf-8")
+    (GEN_HTML / "index.html").write_text(render_home(services, cfg), encoding="utf-8")
+    (GEN_HTML / "down.html").write_text(render_down(), encoding="utf-8")
+    if cfg["vpn_bind"]:
+        write_dns_files(cfg)
+    if container_state(GATEWAY) == "running":
+        if run([ENGINE, "exec", GATEWAY, "nginx", "-s", "reload"], quiet=True) == 0:
+            if not quiet:
+                ok("Proxy e página inicial atualizados.")
+        else:
+            warn("Gerei os arquivos, mas o nginx não recarregou. Veja: lab logs gateway")
+    elif not quiet:
+        ok("Arquivos gerados (o proxy ainda não está no ar: use  lab up).")
+
+
+# ---------- comandos ----------
+def compose_in(service, *args):
+    return run(COMPOSE + ["-f", service["compose"], *args], cwd=service["dir"])
+
+
+def start_gateway():
+    ensure_network()
+    sync(quiet=True)
+    if container_state(GATEWAY) != "running":
+        # Se sobrou um container parado/de outra execução, tira do caminho
+        run([ENGINE, "rm", "-f", GATEWAY], quiet=True)
+        if run(COMPOSE + ["up", "-d"], cwd=HERE) != 0:
+            die("Não consegui iniciar o proxy (gateway).")
+    cfg = settings()
+    if cfg["vpn_bind"] and container_state(DNS_CONTAINER) != "running":
+        write_dns_files(cfg)
+        run([ENGINE, "rm", "-f", DNS_CONTAINER], quiet=True)
+        if run(COMPOSE + ["-f", str(DNS_COMPOSE), "up", "-d", "--build"], cwd=HERE) != 0:
+            warn("Os nomes .lab não subiram (DNS). O resto funciona. Veja:  lab dns")
+
+
+def cmd_up(args):
+    need_engine()
+    all_services = find_services()
+    services = pick(all_services, args)
+    if not all_services:
+        warn("Nenhum serviço encontrado (nenhuma pasta com lab.json ao lado de 'lab').")
+    ensure_network()
+    failed = []
+    for s in services:
+        say(f"{B}Iniciando {s['name']}...{Z}")
+        if compose_in(s, "up", "-d") != 0:
+            failed.append(s)
+            fail(f"{s['name']} não iniciou.")
+            if s["setup"]:
+                say(f"  {D}Se for a primeira vez, configure com:  lab setup {s['id']}{Z}")
+    start_gateway()
+    cfg = settings()
+    say()
+    ok(f"Página inicial: http://localhost:{cfg['port']}/")
+    for s in services:
+        if s not in failed:
+            say(f"  {s['name']:<12} http://{s['id']}.{cfg['domain']}:{cfg['port']}/")
+    if cfg["vpn_bind"]:
+        suf = "" if cfg["vpn_port"] == 80 else f":{cfg['vpn_port']}"
+        say(f"\n{B}Pela VPN (celular){Z}  http://{VPN_DOMAIN}{suf}/")
+        for s in services:
+            if s not in failed:
+                say(f"  {s['name']:<12} http://{s['id']}.{VPN_DOMAIN}{suf}/")
+    if failed:
+        sys.exit(1)
+
+
+def cmd_down(args):
+    need_engine()
+    services = pick(find_services(), args)
+    for s in services:
+        if container_state(s["container"]) == "running":
+            run([ENGINE, "stop", s["container"]], quiet=True)
+            ok(f"{s['name']} parado.")
+        else:
+            say(f"{D}{s['name']} já estava parado.{Z}")
+    if not args and container_state(GATEWAY) == "running":
+        run([ENGINE, "stop", GATEWAY], quiet=True)
+        ok("Proxy parado.")
+    if not args and container_state(DNS_CONTAINER) == "running":
+        run([ENGINE, "stop", DNS_CONTAINER], quiet=True)
+        ok("DNS dos nomes .lab parado.")
+
+
+def cmd_restart(args):
+    cmd_down(args)
+    cmd_up(args)
+
+
+def vpn_status():
+    """Resumo da VPN para quem lê o estado (a janela). Só lê; não muda nada."""
+    f = vpn_dir() / "state.json"
+    if not f.exists():
+        return {"configurada": False, "ativa": False, "aparelhos": 0}
+    try:
+        n = len(json.loads(f.read_text(encoding="utf-8")).get("peers", {}))
+    except (ValueError, OSError):
+        n = 0
+    return {"configurada": True, "ativa": Path(f"/sys/class/net/{VPN_IF}").exists(), "aparelhos": n}
+
+
+def cmd_status(args=None):
+    need_engine()
+    cfg = settings()
+    services = find_services()
+    if args and "--json" in args:
+        suf = "" if cfg["vpn_port"] == 80 else f":{cfg['vpn_port']}"
+        data = {
+            "gateway": container_state(GATEWAY) or "nunca iniciado",
+            "dns": container_state(DNS_CONTAINER) or "nunca iniciado",
+            "url": f"http://localhost:{cfg['port']}/",
+            "vpn_url": f"http://{VPN_DOMAIN}{suf}/" if cfg["vpn_bind"] else "",
+            "vpn": vpn_status(),
+            "servicos": [
+                {
+                    "id": s["id"], "nome": s["name"], "descricao": s["description"],
+                    "estado": container_state(s["container"]) or "nunca iniciado",
+                    "url": f"http://{s['id']}.{cfg['domain']}:{cfg['port']}/",
+                    "vpn_url": f"http://{s['id']}.{VPN_DOMAIN}{suf}/" if cfg["vpn_bind"] else "",
+                    "configuravel": bool(s["setup"]),
+                    "acoes": [{"id": a["id"], "titulo": a["titulo"], "descricao": a["descricao"],
+                               "interativo": a["interativo"]} for a in s["acoes"]],
+                }
+                for s in services
+            ],
+        }
+        say(json.dumps(data, ensure_ascii=False, indent=2))
+        return
+    say(f"{B}internet off{Z}")
+    gw = container_state(GATEWAY)
+    if gw == "running":
+        ok(f"Página inicial: http://localhost:{cfg['port']}/")
+    else:
+        warn("Proxy parado: os endereços .localhost só funcionam com ele. Use:  lab up")
+    say()
+    if not services:
+        say("  Nenhum serviço encontrado.")
+        return
+    for s in services:
+        st = container_state(s["container"])
+        if st == "running":
+            mark = f"{G}● rodando{Z}"
+        elif st:
+            mark = f"{Y}○ parado{Z}"
+        else:
+            mark = f"{D}○ nunca iniciado{Z}"
+        say(f"  {s['name']:<12} {mark:<24} http://{s['id']}.{cfg['domain']}:{cfg['port']}/")
+    say()
+    say(f"  {D}Ligar tudo: lab up   ·   Um só: lab up tubee   ·   Ajuda: lab ajuda{Z}")
+
+
+def cmd_logs(args):
+    """lab logs NOME [--linhas N] [--sem-seguir]   (NOME: um serviço, 'gateway' ou 'dns')"""
+    need_engine()
+    seguir, linhas, resto, it = True, "50", [], iter(args)
+    for a in it:
+        if a in ("--linhas", "-n"):
+            linhas = next(it, "50")
+        elif a == "--sem-seguir":
+            seguir = False
+        else:
+            resto.append(a)
+    if not linhas.isdigit():
+        die("--linhas precisa de um número (ex.: --linhas 200).")
+    if not resto:
+        die("Use:  lab logs NOME   (ex.: lab logs tubee, lab logs gateway ou lab logs dns)")
+    target = resto[0]
+    if target == "gateway":
+        name = GATEWAY
+    elif target == "dns":
+        name = DNS_CONTAINER
+    else:
+        name = pick(find_services(), [target])[0]["container"]
+    if not container_state(name):
+        die(f"'{target}' ainda não foi iniciado.")
+    try:
+        run([ENGINE, "logs"] + (["-f"] if seguir else []) + ["--tail", linhas, name])
+    except KeyboardInterrupt:
+        pass
+
+
+def cmd_acao(args):
+    """lab acao SERVICO [ACAO] [--json]  -- sem ACAO, lista as ações do serviço; com ACAO, roda."""
+    como_json = "--json" in args
+    args = [a for a in args if a != "--json"]
+    if not args:
+        die("Use:  lab acao SERVICO [ACAO]   (sem ACAO, lista as ações; ex.: lab acao tubee pasta)")
+    s = pick(find_services(), [args[0]])[0]
+    if len(args) == 1:
+        if como_json:
+            say(json.dumps([{k: a[k] for k in ("id", "titulo", "descricao", "interativo")} for a in s["acoes"]],
+                           ensure_ascii=False, indent=2))
+            return
+        say(f"{B}Ações de {s['name']}{Z}")
+        if not s["acoes"]:
+            say("  (nenhuma: o serviço pode declarar 'acoes' no lab.json; veja o LEIA-ME)")
+        for a in s["acoes"]:
+            say(f"  {a['id']:<14} {a['titulo']}")
+        return
+    acao = next((a for a in s["acoes"] if a["id"] == args[1]), None)
+    if not acao:
+        nomes = ", ".join(a["id"] for a in s["acoes"]) or "nenhuma"
+        die(f"{s['name']} não tem a ação '{args[1]}'. Ações: {nomes}.")
+    os.environ["LAB_MANAGED"] = "1"   # avisa o serviço: a rede (VPN, firewall) é da central; ele só cuida do que é dele
+    rc = run(["bash", "-c", acao["comando"]], cwd=s["dir"])
+    if rc != 0:
+        sys.exit(rc)
+
+
+def cmd_setup(args):
+    """Atalho antigo de:  lab acao NOME configurar"""
+    if not args:
+        die("Use:  lab setup NOME   (ex.: lab setup tubee)")
+    s = pick(find_services(), [args[0]])[0]
+    if not any(a["id"] == "configurar" for a in s["acoes"]):
+        die(f"{s['name']} não tem configuração no lab.json (campo 'setup' ou ação 'configurar'). Entre na pasta e rode o script dele.")
+    cmd_acao([s["id"], "configurar"])
+
+
+def cmd_update(args):
+    """lab update [NOME]  -- atualiza o serviço (usa a ação "atualizar" dele, se tiver; senão baixa a imagem nova)."""
+    need_engine()
+    services = pick(find_services(), args)
+    if not services:
+        die("Nenhum serviço para atualizar.")
+    problemas = 0
+    for s in services:
+        say(f"{B}Atualizando {s['name']}...{Z}")
+        propria = next((a for a in s["acoes"] if a["id"] == "atualizar"), None)
+        if propria:    # o serviço sabe se atualiza baixando ou reconstruindo; ele pode ligar o serviço no fim
+            os.environ["LAB_MANAGED"] = "1"
+            if run(["bash", "-c", propria["comando"]], cwd=s["dir"]) != 0:
+                fail(f"A atualização de {s['name']} falhou.")
+                problemas += 1
+            else:
+                ok(f"{s['name']} atualizado.")
+            continue
+        if compose_in(s, "pull") != 0:
+            warn(f"Não consegui baixar uma versão nova de {s['name']} (sem internet, ou ele usa uma imagem própria).")
+            problemas += 1
+            continue
+        if container_state(s["container"]) == "running":
+            if compose_in(s, "up", "-d") != 0:
+                fail(f"{s['name']} não reiniciou com a versão nova.")
+                problemas += 1
+                continue
+            ok(f"{s['name']} atualizado e reiniciado.")
+        else:
+            ok(f"{s['name']}: versão nova baixada (ele está parado; vale a partir de  lab up {s['id']}).")
+    if problemas:
+        sys.exit(1)
+
+
+def cmd_sync(_args=None):
+    need_engine()
+    ensure_network()
+    sync()
+
+
+def cmd_add(args):
+    if not args:
+        die("Use:  lab add /caminho/da/pasta   (a pasta precisa ter lab.json e compose.yaml)")
+    folder = Path(os.path.expanduser(args[0])).resolve()
+    if not (folder / "lab.json").exists():
+        die(f"Não achei lab.json em {folder}")
+    s = load_service(folder)
+    if not s:
+        sys.exit(1)
+    if not (folder / s["compose"]).exists():
+        die(f"Não achei {s['compose']} em {folder}")
+    if folder.parent != ROOT:
+        known = [str(p.resolve()) for p in extra_paths()]
+        if str(folder) not in known:
+            with PATHS_FILE.open("a", encoding="utf-8") as f:
+                f.write(f"{folder}\n")
+    ok(f"Serviço '{s['id']}' registrado.")
+    need_engine()
+    ensure_network()
+    sync()
+    say(f"  Para ligar:  lab up {s['id']}")
+
+
+def cmd_open(args=None):
+    """lab open [NOME]  -- abre a página inicial, ou a de um serviço."""
+    cfg = settings()
+    if args:
+        sv = pick(find_services(), [args[0]])[0]
+        url = f"http://{sv['id']}.{cfg['domain']}:{cfg['port']}/"
+    else:
+        url = f"http://localhost:{cfg['port']}/"
+    if shutil.which("xdg-open"):
+        subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        say(url)
+
+
+# ---------- diagnóstico e backup ----------
+BACKUP_DIR = HERE / "backup"
+
+
+def chk(nivel, titulo, dica="", id=None, conserto=False, admin=False):
+    """nivel: ok | aviso | erro | info.
+    id: nome estável do problema (a janela usa para escrever a explicação).
+    conserto: True se  lab consertar ID  resolve sozinho.
+    admin: o conserto pede a senha de administrador."""
+    return {"nivel": nivel, "titulo": titulo, "dica": dica, "id": id,
+            "conserto": ["consertar", id] if (conserto and id) else None, "admin": bool(admin)}
+
+
+def exposed_ports(name):
+    """Portas do container abertas para a rede (HostIp vazio, 0.0.0.0 ou ::)."""
+    raw = out([ENGINE, "inspect", "-f", "{{json .NetworkSettings.Ports}}", name])
+    try:
+        data = json.loads(raw) or {}
+    except ValueError:
+        return []
+    abertas = []
+    for binds in data.values():
+        for b in binds or []:
+            if b.get("HostIp", "") in ("", "0.0.0.0", "::"):
+                abertas.append(str(b.get("HostPort")))
+    return abertas
+
+
+def local_ips():
+    ips = set()
+    try:
+        r = subprocess.run(["ip", "-4", "-o", "addr"], capture_output=True, text=True)
+    except OSError:
+        return None
+    for m in re.finditer(r"inet (\d+\.\d+\.\d+\.\d+)/", r.stdout):
+        ips.add(m.group(1))
+    return ips or None
+
+
+def dns_query_a(server, name, port=53, timeout=2.0):
+    """Pergunta o endereço (A) de 'name' direto ao servidor. Devolve a lista de IPs, ou None."""
+    tid = int.from_bytes(os.urandom(2), "big")
+    q = struct.pack(">HHHHHH", tid, 0x0100, 1, 0, 0, 0)
+    for parte in name.split("."):
+        q += bytes([len(parte)]) + parte.encode()
+    q += b"\x00" + struct.pack(">HH", 1, 1)
+    sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sk.settimeout(timeout)
+    try:
+        sk.sendto(q, (server, port))
+        data, _ = sk.recvfrom(1024)
+    except OSError:
+        return None
+    finally:
+        sk.close()
+    try:
+        if struct.unpack(">H", data[:2])[0] != tid:
+            return None
+        respostas = struct.unpack(">H", data[6:8])[0]
+        i = 12
+        while data[i] != 0:
+            i += data[i] + 1
+        i += 5
+        ips = []
+        for _ in range(respostas):
+            if data[i] & 0xC0 == 0xC0:
+                i += 2
+            else:
+                while data[i] != 0:
+                    i += data[i] + 1
+                i += 1
+            tipo, _cls, _ttl, tam = struct.unpack(">HHIH", data[i:i + 10])
+            i += 10
+            if tipo == 1 and tam == 4:
+                ips.append(".".join(str(b) for b in data[i:i + 4]))
+            i += tam
+        return ips
+    except (IndexError, struct.error):
+        return None
+
+
+def port_open(tokens, port, proto):
+    for t in tokens:
+        faixa, _, p = t.partition("/")
+        if p != proto:
+            continue
+        lo, _, hi = faixa.partition("-")
+        try:
+            if int(lo) <= port <= int(hi or lo):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def latest_backup():
+    arquivos = sorted(BACKUP_DIR.glob("vpn-*.json")) if BACKUP_DIR.exists() else []
+    return arquivos[-1] if arquivos else None
+
+
+def doctor_checks():
+    import urllib.request
+    c = []
+    try:
+        cfg = settings()
+    except SystemExit:
+        return [chk("erro", "O arquivo .env tem um valor inválido", "Abra o lab/.env e corrija a linha indicada acima.", id="env-invalido")]
+
+    # --- Podman e serviços ---
+    engine_ok = False
+    mgr = gerenciador_pacotes()
+    if not (shutil.which("podman") or shutil.which("docker")):
+        c.append(chk("erro", "Podman não encontrado", "Instale o Podman:  " + dica_instalar(["podman", "compose"]),
+                     id="podman-ausente", conserto=(mgr == "apt"), admin=(mgr == "apt")))
+    else:
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                need_engine()
+                engine_ok = True
+            except SystemExit:
+                pass
+        if engine_ok:
+            c.append(chk("ok", f"{ENGINE} e compose encontrados"))
+        else:
+            c.append(chk("erro", "Falta o compose", "Instale o podman-compose:  " + dica_instalar(["compose"]),
+                         id="compose-ausente", conserto=(mgr in ("apt", "brew")), admin=(mgr == "apt")))
+        if engine_ok and ENGINE == "podman":    # o lab descobre o DNS dos containers pelo formato do netavark
+            try:
+                backend = subprocess.run(["podman", "info", "--format", "{{.Host.NetworkBackend}}"],
+                                         capture_output=True, text=True, timeout=15).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                backend = ""
+            if backend == "cni":
+                c.append(chk("erro", "O Podman está usando a rede antiga (CNI)",
+                             "O lab precisa do netavark: instale netavark e aardvark-dns e rode 'podman system reset' "
+                             "(apaga imagens e containers). O Debian 13 já usa o netavark.", id="rede-cni"))
+    if not shutil.which("wg"):
+        c.append(chk("erro", "Faltam as ferramentas do WireGuard", "Instale:  " + dica_instalar(["wg"]),
+                     id="wireguard-ausente", conserto=(mgr == "apt"), admin=(mgr == "apt")))
+    else:
+        c.append(chk("ok", "WireGuard encontrado"))
+
+    if not (GEN_CONF / "default.conf").exists():
+        c.append(chk("aviso", "Os arquivos do proxy ainda não foram gerados", "Rode:  ./lab sync", id="proxy-nao-gerado", conserto=True))
+
+    services = []
+    if engine_ok:
+        with contextlib.redirect_stderr(io.StringIO()):
+            services = find_services()
+        if not services:
+            c.append(chk("aviso", "Nenhum serviço encontrado", "Cada serviço precisa de uma pasta com lab.json ao lado do lab (ou ./lab add PASTA).", id="sem-servicos"))
+        for s in services:
+            st = container_state(s["container"])
+            if st != "running":
+                c.append(chk("info", f"{s['name']}: parado", f"Para ligar:  ./lab up {s['id']}",
+                             id=f"servico-parado:{s['id']}", conserto=True))
+                continue
+            abertas = exposed_ports(s["container"])
+            if abertas:
+                c.append(chk("erro", f"{s['name']} está aberto para a rede (porta {', '.join(abertas)})",
+                             "Qualquer aparelho do Wi-Fi alcança direto, sem a VPN. Publique a porta só em 127.0.0.1 "
+                             "(no .env ou compose.yaml do serviço) e rode ./lab down && ./lab up.",
+                             id=f"servico-aberto:{s['id']}"))
+            else:
+                c.append(chk("ok", f"{s['name']}: rodando, fechado para a rede"))
+
+        gw = container_state(GATEWAY)
+        if gw != "running":
+            c.append(chk("aviso", "Proxy (gateway) parado", "Rode:  ./lab up", id="proxy-parado", conserto=True))
+        else:
+            abertas = exposed_ports(GATEWAY)
+            if abertas:
+                c.append(chk("erro", f"O proxy está aberto para a rede (porta {', '.join(abertas)})",
+                             "Troque LAB_BIND por 127.0.0.1 no lab/.env e rode ./lab down && ./lab up.", id="proxy-aberto"))
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{cfg['port']}/", timeout=3) as r:
+                    c.append(chk("ok", f"O proxy responde em http://localhost:{cfg['port']}/") if r.status == 200
+                             else chk("erro", f"O proxy respondeu com erro {r.status}", "Veja:  podman logs lab-gateway",
+                                      id="proxy-erro", conserto=True))
+            except OSError:
+                c.append(chk("erro", "O proxy está ligado mas não responde",
+                             "Veja:  podman logs lab-gateway  (no Bazzite, confira o security_opt do compose.yaml).",
+                             id="proxy-sem-resposta", conserto=True))
+
+    # --- VPN ---
+    state_file = vpn_dir() / "state.json"
+    if not state_file.exists():
+        c.append(chk("info", "VPN ainda não configurada", "Para criar:  ./lab vpn init IP-DO-COMPUTADOR", id="vpn-nao-criada"))
+    else:
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        if Path(f"/sys/class/net/{VPN_IF}").exists():
+            c.append(chk("ok", f"VPN ligada (interface {VPN_IF})"))
+        else:
+            c.append(chk("erro", "A VPN está desligada", "Rode:  ./lab vpn on   (ou ./lab vpn apply, se for a primeira vez)",
+                         id="vpn-desligada", conserto=True, admin=True))
+        if cfg["vpn_bind"] != f"{VPN_NET}.1":
+            c.append(chk("aviso", "O gateway ainda não escuta na VPN",
+                         f"Coloque LAB_VPN_BIND={VPN_NET}.1 no lab/.env e rode ./lab down && ./lab up.",
+                         id="gateway-sem-vpn", conserto=True))
+        ips = local_ips()
+        if ips is not None and st["endpoint"] not in ips:
+            c.append(chk("aviso", f"O IP do computador mudou (a VPN espera {st['endpoint']})",
+                         "Reserve um IP fixo no roteador. Se mudou de vez, refaça a VPN (veja o LEIA-ME).", id="ip-mudou"))
+        elif ips is not None:
+            c.append(chk("ok", f"IP do computador confere ({st['endpoint']})"))
+        c.append(chk("info", f"{len(st['peers'])} aparelho(s) na VPN", "Lista:  ./lab vpn list", id="aparelhos"))
+
+        # backup das chaves
+        ultimo = latest_backup()
+        if not ultimo:
+            c.append(chk("aviso", "Sem backup das chaves da VPN", "Rode:  ./lab backup  (numa formatação você perde as chaves)",
+                         id="sem-backup", conserto=True))
+        elif state_file.stat().st_mtime > ultimo.stat().st_mtime + 1:
+            c.append(chk("aviso", "A VPN mudou depois do último backup", "Rode:  ./lab backup", id="backup-velho", conserto=True))
+        else:
+            c.append(chk("ok", f"Backup das chaves em dia ({ultimo.name})"))
+
+        # porta 53 / 80 para o Podman sem root
+        if cfg["vpn_bind"]:
+            try:
+                limite = int(Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text())
+            except (OSError, ValueError):
+                limite = None
+            necessario = min(53, cfg["vpn_port"])
+            if limite is not None and limite > necessario:
+                c.append(chk("erro", f"O sistema não deixa o Podman abrir a porta {necessario}", "Rode:  ./lab vpn apply",
+                             id="porta-baixa", conserto=True, admin=True))
+
+            # DNS
+            if engine_ok:
+                if container_state(DNS_CONTAINER) != "running":
+                    c.append(chk("erro", "O DNS dos nomes .lab está parado", "Rode:  ./lab up   (se falhar, veja: ./lab dns)", id="dns-parado", conserto=True))
+                else:
+                    nome = f"{services[0]['id']}.{VPN_DOMAIN}" if services else f"teste.{VPN_DOMAIN}"
+                    ips_dns = dns_query_a(cfg["vpn_bind"], nome)
+                    if ips_dns and cfg["vpn_bind"] in ips_dns:
+                        c.append(chk("ok", f"O DNS responde ({nome} → {cfg['vpn_bind']})"))
+                    else:
+                        c.append(chk("erro", "O DNS está ligado mas não responde certo",
+                                     "A VPN precisa estar ligada (./lab vpn on). Veja:  podman logs lab-dns",
+                                     id="dns-sem-resposta", conserto=True))
+
+        # firewall
+        if shutil.which("firewall-cmd") and subprocess.run(["systemctl", "is-active", "--quiet", "firewalld"]).returncode == 0:
+            r = subprocess.run(["firewall-cmd", "--list-ports"], capture_output=True, text=True)
+            if r.returncode != 0:
+                c.append(chk("info", "Não consegui ler o firewall sem sudo", "Se algo não abrir no celular, rode:  ./lab vpn apply", id="firewall-ilegivel"))
+            else:
+                abertas = r.stdout.split()
+                faltam = [f"{p}/{pr}" for p, pr in [(st["port"], "udp"), (53, "udp"), (53, "tcp"), (cfg["vpn_port"], "tcp")]
+                          if not port_open(abertas, p, pr)]
+                if faltam:
+                    c.append(chk("aviso", f"O firewall pode estar bloqueando: {', '.join(faltam)}", "Rode:  ./lab vpn apply",
+                                 id="firewall-bloqueando", conserto=True, admin=True))
+                else:
+                    c.append(chk("ok", "Firewall liberado para a VPN"))
+        elif _ufw_ativo():     # ufw: só dá para ler as regras como administrador; o vpn apply deixa uma marca
+            if (vpn_dir() / ".ufw-aplicado").exists():
+                c.append(chk("ok", "Firewall (ufw) liberado para a VPN"))
+            else:
+                c.append(chk("aviso", "O firewall (ufw) ainda não foi liberado para a VPN",
+                             "Rode:  ./lab vpn apply  (libera a porta do WireGuard e o tráfego da VPN)",
+                             id="firewall-bloqueando", conserto=True, admin=True))
+    return c
+
+
+def cmd_doctor(args):
+    checks = doctor_checks()
+    erros = sum(1 for x in checks if x["nivel"] == "erro")
+    avisos = sum(1 for x in checks if x["nivel"] == "aviso")
+    if args and "--json" in args:
+        say(json.dumps({"ok": erros == 0, "erros": erros, "avisos": avisos, "verificacoes": checks},
+                       ensure_ascii=False, indent=2))
+        sys.exit(1 if erros else 0)
+    marca = {"ok": f"{G}✔{Z}", "aviso": f"{Y}!{Z}", "erro": f"{R}✘{Z}", "info": f"{D}·{Z}"}
+    say(f"{B}internet off: diagnóstico{Z}\n")
+    for x in checks:
+        say(f" {marca[x['nivel']]} {x['titulo']}")
+        if x["dica"] and x["nivel"] != "ok":
+            say(f"     {D}→ {x['dica']}{Z}")
+    say()
+    if any(x.get("conserto") and x["nivel"] in ("aviso", "erro") for x in checks):
+        say(f"  {D}Para consertar sozinho o que dá:  ./lab consertar{Z}\n")
+    if erros:
+        fail(f"{erros} problema(s) para resolver" + (f" e {avisos} aviso(s)." if avisos else "."))
+        sys.exit(1)
+    if avisos:
+        warn(f"Funcionando, mas com {avisos} aviso(s).")
+    else:
+        ok("Tudo certo.")
+
+
+def lista_backups():
+    """Os backups da VPN, do mais novo para o mais velho (cada um é um dicionário)."""
+    arquivos = sorted(BACKUP_DIR.glob("vpn-*.json"), reverse=True) if BACKUP_DIR.exists() else []
+    res = []
+    for f in arquivos:
+        try:
+            st = json.loads(f.read_text(encoding="utf-8"))
+            nomes, endereco, valido = sorted(st.get("peers", {})), st.get("endpoint", ""), True
+        except (ValueError, OSError, AttributeError):
+            nomes, endereco, valido = [], "", False
+        try:   # a data está no nome do arquivo (mais confiável que a data do arquivo no HD)
+            quando = datetime.strptime(f.stem[4:], "%Y%m%d-%H%M%S")
+        except ValueError:
+            quando = datetime.fromtimestamp(f.stat().st_mtime)
+        res.append({"arquivo": f.name, "caminho": str(f), "quando": quando.isoformat(timespec="seconds"),
+                    "aparelhos": nomes, "endereco": endereco, "valido": valido})
+    return res
+
+
+def cmd_backup(args):
+    como_json = "--json" in args
+    f = vpn_dir() / "state.json"
+    if "--listar" in args:
+        atuais, em_dia = [], None
+        ultimo = latest_backup()
+        if f.exists():
+            try:
+                atuais = sorted(json.loads(f.read_text(encoding="utf-8")).get("peers", {}))
+            except (ValueError, OSError):
+                pass
+            em_dia = bool(ultimo) and f.stat().st_mtime <= ultimo.stat().st_mtime + 1
+        dados = {"pasta": str(BACKUP_DIR), "vpn_existe": f.exists(), "aparelhos_atuais": atuais,
+                 "em_dia": em_dia, "backups": lista_backups()}
+        if como_json:
+            say(json.dumps(dados, ensure_ascii=False, indent=2))
+            return
+        say(f"{B}Backups{Z}  ({BACKUP_DIR})")
+        if not dados["backups"]:
+            say("  (nenhum ainda: lab backup)")
+        for b in dados["backups"]:
+            say(f"  {b['arquivo']:<28} {len(b['aparelhos'])} aparelho(s): {', '.join(b['aparelhos'])}")
+        return
+    if not f.exists():
+        die("Não há VPN para guardar. (Crie com:  lab vpn init IP)")
+    BACKUP_DIR.mkdir(exist_ok=True)
+    destino = BACKUP_DIR / f"vpn-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    shutil.copyfile(f, destino)
+    try:
+        os.chmod(destino, 0o600)
+    except OSError:
+        pass  # alguns discos (exFAT/NTFS) não guardam permissões
+    for velho in sorted(BACKUP_DIR.glob("vpn-*.json"))[:-5]:
+        velho.unlink()
+    if como_json:
+        say(json.dumps({"arquivo": destino.name, "caminho": str(destino)}, ensure_ascii=False))
+        return
+    ok(f"Backup das chaves da VPN: {destino}")
+    warn("Esse arquivo contém as chaves privadas: guarde só em lugar criptografado (o seu HD).")
+
+
+def cmd_restore(args):
+    forcar = "--forcar" in args
+    como_json = "--json" in args
+    args = [a for a in args if a not in ("--forcar", "--json")]
+    src = Path(args[0]) if args else latest_backup()
+    if src and not src.exists() and (BACKUP_DIR / src.name).exists():
+        src = BACKUP_DIR / src.name      # só o nome do arquivo também vale
+    if not src or not src.exists():
+        die(f"Nenhum backup encontrado em {BACKUP_DIR}. Rode primeiro:  lab backup")
+    try:
+        st = json.loads(src.read_text(encoding="utf-8"))
+        assert {"endpoint", "port", "server_private", "server_public", "peers"} <= st.keys()
+    except (ValueError, AssertionError, OSError):
+        die(f"{src} não parece um backup da VPN do lab.")
+    atual = vpn_dir() / "state.json"
+    if atual.exists():
+        if not forcar:
+            die(f"Já existe uma VPN neste computador ({vpn_dir()}).\n"
+                "  Para trocar pelas chaves do backup:  lab restore --forcar")
+        shutil.copyfile(atual, vpn_dir() / "state.json.antigo")
+    vpn_save(st)
+    if como_json:
+        say(json.dumps({"arquivo": src.name, "aparelhos": len(st["peers"]), "precisa_ativar": True},
+                       ensure_ascii=False))
+        return
+    ok(f"VPN restaurada de {src.name} ({len(st['peers'])} aparelho(s)).")
+    say(f"  Falta ativar no computador:  {B}lab vpn apply{Z}")
+
+
+# ---------- consertar o que o diagnóstico acha ----------
+# problema (id, sem o que vem depois de ":") -> o que fazer, em ações simples
+CONSERTOS = {
+    "podman-ausente": ["ferramentas"],
+    "compose-ausente": ["ferramentas"],
+    "wireguard-ausente": ["ferramentas"],
+    "proxy-nao-gerado": ["sync"],
+    "servico-parado": ["up"],
+    "proxy-parado": ["up"],
+    "proxy-erro": ["reiniciar"],
+    "proxy-sem-resposta": ["reiniciar"],
+    "vpn-desligada": ["ativar"],
+    "gateway-sem-vpn": ["env-vpn", "reiniciar"],
+    "sem-backup": ["backup"],
+    "backup-velho": ["backup"],
+    "porta-baixa": ["ativar"],
+    "dns-parado": ["up"],
+    "dns-sem-resposta": ["reiniciar"],
+    "firewall-bloqueando": ["ativar"],
+}
+
+
+def cmd_consertar(args):
+    """Conserta o que o diagnóstico sabe resolver.  lab consertar [ID]
+    Sem ID: tudo o que for aviso ou erro. As ações são juntadas, para pedir a senha só uma vez."""
+    alvo = args[0] if args else None
+    checks = doctor_checks()
+    if alvo:
+        cand = [x for x in checks if x.get("id") == alvo]
+        if not cand:
+            ok("Esse problema não existe mais.")
+            return
+        if not cand[0].get("conserto"):
+            die("Esse problema não tem conserto automático. " + (cand[0]["dica"] or ""))
+    else:
+        cand = [x for x in checks if x.get("conserto") and x["nivel"] in ("aviso", "erro")]
+        if not cand:
+            ok("Nada para consertar sozinho.")
+            return
+
+    acoes, para_ligar = set(), []
+    for x in cand:
+        base, _, arg = x["id"].partition(":")
+        for a in CONSERTOS[base]:
+            if a == "up" and arg:
+                para_ligar.append(arg)
+            else:
+                acoes.add(a)
+
+    say(f"{B}Consertando:{Z}")
+    for x in cand:
+        say(f"  · {x['titulo']}")
+    say()
+    if "ferramentas" in acoes:
+        instalar_ferramentas()
+    if "sync" in acoes:
+        cmd_sync([])
+    if "env-vpn" in acoes:
+        env_set("LAB_VPN_BIND", f"{VPN_NET}.1")
+        if "LAB_VPN_PORT" not in read_env():
+            env_set("LAB_VPN_PORT", "80")
+        ok(f"lab/.env: LAB_VPN_BIND={VPN_NET}.1")
+    if "ativar" in acoes:
+        vpn_apply([])
+    if "reiniciar" in acoes:
+        cmd_down([])
+        cmd_up([])
+    elif "up" in acoes:
+        cmd_up([])
+    elif para_ligar:
+        cmd_up(para_ligar)
+    if "backup" in acoes:
+        cmd_backup([])
+    say()
+    ok("Pronto. Rode o diagnóstico de novo para conferir.")
+
+
+# ---------- assistente de instalação ----------
+IGNORAR_IFACES = ("lo", "wg", "proton", "tun", "tap", "docker", "podman", "cni", "veth", "br-", "virbr")
+
+
+def ask(pergunta, padrao=True, sim=False):
+    """Pergunta sim/não. Com --sim (ou sem terminal), usa a resposta padrão."""
+    if sim or not sys.stdin.isatty():
+        return padrao
+    dica = "S/n" if padrao else "s/N"
+    try:
+        r = input(f"{pergunta} [{dica}] ").strip().lower()
+    except EOFError:
+        return padrao
+    return padrao if not r else r in ("s", "sim", "y", "yes")
+
+
+def ask_text(pergunta, padrao="", sim=False):
+    if sim or not sys.stdin.isatty():
+        return padrao
+    try:
+        r = input(f"{pergunta}" + (f" [{padrao}] " if padrao else " ")).strip()
+    except EOFError:
+        return padrao
+    return r or padrao
+
+
+def local_ifaces():
+    """[(interface, ip)] das placas de rede reais (sem VPNs, containers e loopback)."""
+    try:
+        r = subprocess.run(["ip", "-4", "-o", "addr"], capture_output=True, text=True)
+    except OSError:
+        return []
+    achados = []
+    for m in re.finditer(r"^\d+:\s+(\S+)\s+inet (\d+\.\d+\.\d+\.\d+)/", r.stdout, re.M):
+        nome, ip = m.groups()
+        if not nome.startswith(IGNORAR_IFACES):
+            achados.append((nome, ip))
+    return achados
+
+
+def env_set(chave, valor):
+    f = HERE / ".env"
+    linhas = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+    achou = False
+    for i, ln in enumerate(linhas):
+        if re.match(rf"\s*{re.escape(chave)}\s*=", ln):
+            linhas[i], achou = f"{chave}={valor}", True
+    if not achou:
+        linhas.append(f"{chave}={valor}")
+    f.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+
+
+def passo(n, total, titulo):
+    say(f"\n{B}[{n}/{total}] {titulo}{Z}")
+
+
+def _env_vpn_ok():
+    cfg = read_env()
+    return cfg.get("LAB_VPN_BIND") == f"{VPN_NET}.1" and "LAB_VPN_PORT" in cfg
+
+
+def _vpn_em_dia_no_sistema():
+    """A VPN do computador está ligada E reflete as chaves/aparelhos atuais?"""
+    f, marca = vpn_dir() / "state.json", vpn_dir() / ".aplicado"
+    if not (f.exists() and marca.exists()):
+        return False
+    return Path(f"/sys/class/net/{VPN_IF}").exists() and f.stat().st_mtime <= marca.stat().st_mtime + 1
+
+
+def instalar_plano(args):
+    """O que já está pronto e o que falta (a janela usa isto para montar o assistente)."""
+    faltam = ferramentas_faltando()
+    mgr = gerenciador_pacotes()
+    tem_compose = "compose" not in faltam and "podman" not in faltam
+    state_file = vpn_dir() / "state.json"
+    tem_vpn = state_file.exists()
+    passos = []
+
+    # 1) ferramentas
+    admin_f = False
+    if not faltam:
+        est, det = "ok", f"{ENGINE or 'podman'}, compose e WireGuard encontrados."
+    else:
+        nomes = ", ".join(NOMES_FERRAMENTAS[x] for x in faltam)
+        if mgr == "apt":
+            est, admin_f = "falta", True
+            det = f"Faltam estes programas: {nomes}. Posso instalar pelo apt (precisa de internet e da sua senha de administrador)."
+        elif mgr == "brew" and faltam == ["compose"]:
+            est, det = "falta", "Falta o podman-compose. Posso instalar pelo Homebrew (precisa de internet)."
+        else:
+            est, det = "bloqueado", f"Faltam estes programas: {nomes}. Instale com o gerenciador do seu sistema:  {dica_instalar(faltam)}"
+    passos.append({"id": "ferramentas", "titulo": "Ferramentas", "estado": est, "detalhe": det,
+                   "admin": admin_f, "demora": est == "falta"})
+
+    # 2) chaves da VPN
+    ultimo = latest_backup()
+    backup = None
+    if ultimo:
+        try:
+            nomes = sorted(json.loads(ultimo.read_text(encoding="utf-8")).get("peers", {}))
+            from datetime import datetime as _dt
+            quando = _dt.strptime(ultimo.stem[4:], "%Y%m%d-%H%M%S").isoformat(timespec="seconds")
+            backup = {"arquivo": ultimo.name, "quando": quando, "aparelhos": nomes}
+        except (ValueError, OSError, AttributeError):
+            backup = None
+    passos.append({"id": "chaves", "titulo": "Chaves da VPN",
+                   "estado": "ok" if tem_vpn else "falta",
+                   "detalhe": f"As chaves já existem em {vpn_dir()}." if tem_vpn else "Ainda não há chaves da VPN neste computador.",
+                   "admin": False, "demora": False})
+
+    # 3) primeiro aparelho
+    n = 0
+    if tem_vpn:
+        try:
+            n = len(json.loads(state_file.read_text(encoding="utf-8")).get("peers", {}))
+        except (ValueError, OSError):
+            n = 0
+    passos.append({"id": "aparelhos", "titulo": "Primeiro aparelho", "estado": "ok" if n else "falta",
+                   "detalhe": f"{n} aparelho(s) na VPN." if n else "Nenhum aparelho ainda.",
+                   "admin": False, "demora": False})
+
+    # 4) ativar no computador
+    if not tem_vpn:
+        est, det = "falta", "Depende das chaves da VPN."
+    elif _vpn_em_dia_no_sistema() and _env_vpn_ok():
+        est, det = "ok", "A VPN está ativa neste computador."
+    elif Path(f"/sys/class/net/{VPN_IF}").exists():
+        est, det = "falta", "A VPN foi ligada, mas mudou depois (aparelhos ou chaves). Falta atualizar."
+    else:
+        est, det = "falta", "A VPN ainda não está ativa neste computador."
+    passos.append({"id": "ativar", "titulo": "Ativar no computador", "estado": est, "detalhe": det,
+                   "admin": True, "demora": False})
+
+    # 5) ligar os serviços
+    ligado = False
+    if tem_compose:
+        with contextlib.redirect_stderr(io.StringIO()):
+            ligado = container_state(GATEWAY) == "running"
+            if ligado and read_env().get("LAB_VPN_BIND"):
+                ligado = container_state(DNS_CONTAINER) == "running"
+    passos.append({"id": "ligar", "titulo": "Ligar os serviços", "estado": "ok" if ligado else "falta",
+                   "detalhe": "Tudo ligado." if ligado else "Os serviços ainda não estão ligados.",
+                   "admin": False, "demora": not ligado})
+
+    # 6) backup
+    em_dia = bool(tem_vpn and ultimo and state_file.stat().st_mtime <= ultimo.stat().st_mtime + 1)
+    passos.append({"id": "backup", "titulo": "Guardar um backup", "estado": "ok" if em_dia else "falta",
+                   "detalhe": "Backup das chaves em dia." if em_dia else "Falta guardar um backup das chaves.",
+                   "admin": False, "demora": False})
+
+    placas = local_ifaces()
+    dados = {"pronto": all(p["estado"] == "ok" for p in passos), "passos": passos,
+             "ips": [{"interface": nm, "ip": ip} for nm, ip in placas],
+             "ip_sugerido": placas[0][1] if len(placas) == 1 else "",
+             "backup": backup, "nome_sugerido": "celular"}
+    if "--json" in args:
+        say(json.dumps(dados, ensure_ascii=False, indent=2))
+        return
+    marca = {"ok": f"{G}✔{Z}", "falta": f"{Y}!{Z}", "bloqueado": f"{R}✘{Z}"}
+    say(f"{B}internet off: o que falta{Z}\n")
+    for p in passos:
+        say(f" {marca[p['estado']]} {p['titulo']}: {p['detalhe']}")
+
+
+def instalar_etapa(args):
+    """Faz UMA etapa do assistente, sem perguntar nada (a janela já perguntou)."""
+    def opt(flag):
+        return args[args.index(flag) + 1] if flag in args and args.index(flag) + 1 < len(args) else ""
+
+    etapa = opt("--etapa")
+    if etapa == "ferramentas":
+        instalar_ferramentas()
+    elif etapa == "chaves":
+        if (vpn_dir() / "state.json").exists():
+            ok("As chaves já existem.")
+        elif "--restaurar" in args:
+            cmd_restore([])
+        elif opt("--ip"):
+            vpn_init([opt("--ip")])
+        else:
+            die("Preciso do IP do computador na rede de casa (--ip 10.0.0.101) ou do backup (--restaurar).")
+    elif etapa == "aparelhos":
+        vpn_add([opt("--aparelho") or "celular"] + (["--json"] if "--json" in args else []))
+    elif etapa == "ativar":
+        env_set("LAB_VPN_BIND", f"{VPN_NET}.1")
+        env_set("LAB_VPN_PORT", "80")
+        ok(f"lab/.env: LAB_VPN_BIND={VPN_NET}.1 e LAB_VPN_PORT=80")
+        vpn_apply([])
+    elif etapa == "ligar":
+        cmd_up([])
+    elif etapa == "backup":
+        cmd_backup([])
+    else:
+        die(f"Não conheço a etapa '{etapa}'. Use: ferramentas, chaves, aparelhos, ativar, ligar, backup.")
+
+
+def cmd_instalar(args):
+    if "--plano" in args:
+        return instalar_plano(args)
+    if "--etapa" in args:
+        return instalar_etapa(args)
+    if os.environ.get("LAB_GUI") and "--sim" not in args:
+        die("Sem terminal o assistente roda por etapas:  lab instalar --plano  e  lab instalar --etapa ID")
+    sim = "--sim" in args
+    opts = {}
+    for flag in ("--ip", "--aparelho"):
+        if flag in args and args.index(flag) + 1 < len(args):
+            opts[flag] = args[args.index(flag) + 1]
+    total = 6
+    say(f"{B}internet off: assistente de instalação{Z}")
+    say("Ele confere o que já está pronto e só faz o que falta. Pode rodar de novo sem medo.")
+
+    # 1) ferramentas
+    passo(1, total, "Ferramentas")
+    faltam = ferramentas_faltando()
+    if not faltam:
+        ok(f"{ENGINE} e compose encontrados (e o WireGuard)")
+    else:
+        nomes = ", ".join(NOMES_FERRAMENTAS[x] for x in faltam)
+        if gerenciador_pacotes() in ("apt", "brew") and ask(f"Faltam: {nomes}. Instalar agora?", True, sim):
+            instalar_ferramentas()
+        else:
+            die(f"Faltam: {nomes}. Instale ({dica_instalar(faltam)}) e rode de novo.")
+    if shutil.which("qrencode"):
+        ok("qrencode encontrado (para mostrar QR codes)")
+    elif gerenciador_pacotes() in ("apt", "brew") and ask("O qrencode (QR code no terminal) não está instalado. Instalar?", True, sim):
+        if gerenciador_pacotes() == "apt":
+            como_admin([["sh", "-c", "apt-get update || true"],
+                        ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "qrencode"]])
+        else:
+            run(["brew", "install", "qrencode"])
+    else:
+        warn("Sem o qrencode você importa o arquivo .conf no celular, em vez do QR code.")
+
+    # 2) chaves da VPN
+    passo(2, total, "Chaves da VPN")
+    state_file = vpn_dir() / "state.json"
+    novo_aparelho = False
+    if state_file.exists():
+        ok(f"Chaves já existem em {vpn_dir()}")
+    elif latest_backup():
+        say(f"  Achei um backup: {latest_backup().name}")
+        if ask("Restaurar as chaves desse backup? (os aparelhos continuam funcionando)", True, sim):
+            cmd_restore([])
+        else:
+            say("  Então vou criar uma VPN nova (os aparelhos precisarão ler um QR code novo).")
+    if not state_file.exists():
+        ip = opts.get("--ip", "")
+        if not ip:
+            placas = local_ifaces()
+            if len(placas) == 1:
+                ip = placas[0][1]
+                say(f"  O computador está na rede como {ip} ({placas[0][0]}).")
+            elif placas:
+                for i, (nome, endereco) in enumerate(placas, 1):
+                    say(f"    {i}) {endereco}  ({nome})")
+                escolha = ask_text("  Qual é o IP do computador na sua rede de casa? (número ou IP)", "1", sim)
+                ip = placas[int(escolha) - 1][1] if escolha.isdigit() and 1 <= int(escolha) <= len(placas) else escolha
+            else:
+                ip = ask_text("  Qual é o IP do computador na sua rede de casa? (ex.: 10.0.0.101)", "", sim)
+        if not ip:
+            die("Preciso do IP do computador. Rode:  lab instalar --ip 10.0.0.101")
+        say(f"  {Y}Importante:{Z} reserve {ip} no roteador para ele não mudar.")
+        vpn_init([ip])
+        novo_aparelho = True
+
+    # 3) aparelhos
+    passo(3, total, "Aparelhos")
+    st = vpn_load()
+    if st["peers"]:
+        ok(f"{len(st['peers'])} aparelho(s): {', '.join(sorted(st['peers']))}")
+    elif novo_aparelho or ask("Nenhum aparelho ainda. Criar o primeiro (o celular)?", True, sim):
+        nome = opts.get("--aparelho") or ask_text("  Nome do aparelho:", "celular", sim)
+        vpn_add([nome])
+
+    # 4) configuração (.env) e ativação no sistema
+    passo(4, total, "Ativar no computador")
+    env_set("LAB_VPN_BIND", f"{VPN_NET}.1")
+    env_set("LAB_VPN_PORT", "80")
+    ok(f"lab/.env: LAB_VPN_BIND={VPN_NET}.1 e LAB_VPN_PORT=80")
+    ativo = Path(f"/sys/class/net/{VPN_IF}").exists() and Path(f"/etc/wireguard/{VPN_IF}.conf").exists()
+    if ativo:
+        ok("VPN já está ativa no sistema")
+    elif ask("Ativar a VPN agora? (pede a sua senha de administrador, para o WireGuard e o firewall)", True, sim):
+        vpn_apply([])
+    else:
+        die("Sem ativar a VPN o gateway não consegue subir. Rode de novo quando puder.")
+
+    # 5) ligar tudo
+    passo(5, total, "Ligar os serviços")
+    cmd_up([])
+
+    # 6) backup e conferência
+    passo(6, total, "Backup e conferência")
+    cmd_backup([])
+    say()
+    cmd_doctor([])
+
+
+# ---------- VPN (WireGuard) ----------
+# Chaves e configurações ficam em ~/.config/lab/vpn (disco do sistema, pasta só sua),
+# nunca na pasta do lab: ela pode estar num HD externo sem controle de permissões.
+VPN_IF = "wglab"
+VPN_NET = "10.8.0"      # rede da VPN: 10.8.0.0/24 (o computador é sempre .1)
+VPN_PORT = 51821        # diferente da padrão (51820) para não esbarrar em outras VPNs
+
+
+def vpn_dir():
+    return Path(os.environ.get("LAB_VPN_DIR") or (Path.home() / ".config" / "lab" / "vpn"))
+
+
+def vpn_write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(path, 0o600)
+
+
+def wg_run(*args, stdin=None):
+    try:
+        r = subprocess.run(["wg", *args], input=stdin, capture_output=True, text=True)
+    except FileNotFoundError:
+        die("Não achei o comando 'wg' (ferramentas do WireGuard).")
+    if r.returncode != 0:
+        die(f"'wg {' '.join(args)}' falhou: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def new_keypair():
+    priv = wg_run("genkey")
+    return priv, wg_run("pubkey", stdin=priv + "\n")
+
+
+def vpn_load():
+    f = vpn_dir() / "state.json"
+    if not f.exists():
+        die("A VPN ainda não foi criada. Rode:  lab vpn init IP-DO-COMPUTADOR")
+    return json.loads(f.read_text(encoding="utf-8"))
+
+
+def vpn_server_conf(st):
+    lines = [
+        "# GERADO pelo comando \"lab vpn\". Não edite à mão.",
+        "[Interface]",
+        f"Address = {VPN_NET}.1/24",
+        f"ListenPort = {st['port']}",
+        f"PrivateKey = {st['server_private']}",
+    ]
+    for name, p in sorted(st["peers"].items()):
+        lines += [
+            "",
+            f"# {name}",
+            "[Peer]",
+            f"PublicKey = {p['public']}",
+            f"PresharedKey = {p['psk']}",
+            f"AllowedIPs = {p['ip']}/32",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def vpn_client_conf(st, p):
+    # AllowedIPs só com a rede da VPN: o resto da internet do aparelho NÃO passa por aqui.
+    return "\n".join([
+        "[Interface]",
+        f"PrivateKey = {p['private']}",
+        f"Address = {p['ip']}/32",
+        f"DNS = {VPN_NET}.1",
+        "",
+        "[Peer]",
+        f"PublicKey = {st['server_public']}",
+        f"PresharedKey = {p['psk']}",
+        f"Endpoint = {st['endpoint']}:{st['port']}",
+        f"AllowedIPs = {VPN_NET}.0/24",
+        "PersistentKeepalive = 25",
+    ]) + "\n"
+
+
+def vpn_save(st):
+    d = vpn_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o700)
+    vpn_write(d / "state.json", json.dumps(st, indent=2))
+    vpn_write(d / f"{VPN_IF}.conf", vpn_server_conf(st))
+    for name, p in st["peers"].items():
+        vpn_write(d / "peers" / f"{name}.conf", vpn_client_conf(st, p))
+    (d / "peers").mkdir(exist_ok=True)
+    os.chmod(d / "peers", 0o700)
+
+
+def vpn_show_qr(text):
+    if shutil.which("qrencode"):
+        subprocess.run(["qrencode", "-t", "ansiutf8"], input=text, text=True)
+    else:
+        warn("Para ver o QR code instale o qrencode (" + ("sudo apt install qrencode" if gerenciador_pacotes() == "apt" else "brew install qrencode") + ").")
+        say("  Sem ele, passe o arquivo .conf para o celular e importe no app WireGuard.")
+
+
+def vpn_init(args):
+    import ipaddress
+    if not args:
+        die("Uso: lab vpn init IP-DO-COMPUTADOR [PORTA]   (o IP dele na sua rede, ex.: 10.0.0.101)")
+    try:
+        ip = str(ipaddress.IPv4Address(args[0]))
+    except ValueError:
+        die(f"'{args[0]}' não é um IP válido.")
+    port = VPN_PORT
+    if len(args) > 1:
+        if not args[1].isdigit() or not (1 <= int(args[1]) <= 65535):
+            die("Porta inválida.")
+        port = int(args[1])
+    if (vpn_dir() / "state.json").exists():
+        die(f"A VPN já existe em {vpn_dir()}. Para recomeçar, apague essa pasta.")
+    priv, pub = new_keypair()
+    vpn_save({"endpoint": ip, "port": port, "server_private": priv, "server_public": pub, "peers": {}})
+    ok(f"VPN criada em {vpn_dir()}")
+    say(f"  Próximo: {B}lab vpn add celular{Z}   (um por aparelho), depois  {B}lab vpn apply{Z}")
+    say("  Importante: o IP do computador precisa ser fixo (reserve no roteador).")
+
+
+def vpn_add(args):
+    como_json = "--json" in args
+    args = [a for a in args if a != "--json"]
+    if not args:
+        die("Uso: lab vpn add NOME   (ex.: celular, notebook)")
+    name = args[0].lower()
+    if not ID_RE.match(name):
+        die("O nome só pode ter letras minúsculas, números e '-'.")
+    st = vpn_load()
+    if name in st["peers"]:
+        die(f"Já existe um aparelho chamado '{name}'. Veja:  lab vpn show {name}")
+    usados = {int(p["ip"].rsplit(".", 1)[1]) for p in st["peers"].values()}
+    livre = next((n for n in range(2, 255) if n not in usados), None)
+    if livre is None:
+        die("A rede da VPN está cheia (253 aparelhos).")
+    priv, pub = new_keypair()
+    st["peers"][name] = {"ip": f"{VPN_NET}.{livre}", "private": priv, "public": pub,
+                         "psk": wg_run("genpsk")}
+    vpn_save(st)
+    conf = vpn_client_conf(st, st["peers"][name])
+    if como_json:
+        say(json.dumps({"nome": name, "ip": f"{VPN_NET}.{livre}", "conf": conf}, ensure_ascii=False))
+        return
+    ok(f"Aparelho '{name}' criado ({VPN_NET}.{livre}).")
+    say(f"\nNo celular: app WireGuard → adicionar túnel → ler QR code:\n")
+    vpn_show_qr(conf)
+    say(f"\n  Arquivo: {vpn_dir() / 'peers' / (name + '.conf')}")
+    say(f"  Falta ativar no computador:  {B}lab vpn apply{Z}")
+
+
+def vpn_show(args):
+    como_json = "--json" in args
+    args = [a for a in args if a != "--json"]
+    if not args:
+        die("Uso: lab vpn show NOME")
+    st = vpn_load()
+    nome = args[0].lower()
+    p = st["peers"].get(nome)
+    if not p:
+        die(f"Não existe o aparelho '{args[0]}'. Veja:  lab vpn list")
+    conf = vpn_client_conf(st, p)
+    if como_json:
+        say(json.dumps({"nome": nome, "ip": p["ip"], "conf": conf}, ensure_ascii=False))
+        return
+    vpn_show_qr(conf)
+    say(f"\n  Arquivo: {vpn_dir() / 'peers' / (nome + '.conf')}")
+
+
+def vpn_list(args):
+    st = vpn_load()
+    if "--json" in args:
+        say(json.dumps({
+            "configurada": True, "servidor": f"{VPN_NET}.1",
+            "endereco": st["endpoint"], "porta": st["port"],
+            "aparelhos": [{"nome": n, "ip": p["ip"]} for n, p in sorted(st["peers"].items())],
+        }, ensure_ascii=False, indent=2))
+        return
+    say(f"{B}VPN{Z}  servidor {VPN_NET}.1  endereço {st['endpoint']}:{st['port']}")
+    if not st["peers"]:
+        say("  (nenhum aparelho ainda: lab vpn add celular)")
+    for name, p in sorted(st["peers"].items()):
+        say(f"  {name:<14} {p['ip']}")
+
+
+def vpn_remove(args):
+    if not args:
+        die("Uso: lab vpn remove NOME")
+    st = vpn_load()
+    name = args[0].lower()
+    if name not in st["peers"]:
+        die(f"Não existe o aparelho '{name}'.")
+    del st["peers"][name]
+    (vpn_dir() / "peers" / f"{name}.conf").unlink(missing_ok=True)
+    vpn_save(st)
+    ok(f"'{name}' removido. Falta ativar no computador:  lab vpn apply")
+
+
+def como_admin(passos):
+    """Roda os passos (listas de argumentos) como administrador, pedindo a senha UMA vez.
+
+    Com terminal: usa o sudo. Sem terminal (a janela gráfica): usa o pkexec, que mostra a
+    janela de senha do próprio sistema. Só estes passos rodam como root; o resto do lab
+    continua como o seu usuário (o Podman sem root e as chaves dependem disso).
+    """
+    import shlex
+    script = "set -e\n" + "\n".join(" ".join(shlex.quote(a) for a in p) for p in passos) + "\n"
+    sem_terminal = bool(os.environ.get("LAB_GUI")) or not sys.stdin.isatty()
+    if sem_terminal:
+        if not shutil.which("pkexec"):
+            fail("Para pedir a senha sem terminal preciso do 'pkexec' (Debian 13: apt install pkexec polkitd; "
+                 "Debian 12: policykit-1), e ele não está instalado.")
+            return 1
+        cmd = ["pkexec", "/bin/sh", "-c", script]
+    elif shutil.which("sudo"):
+        cmd = ["sudo", "/bin/sh", "-c", script]
+    elif shutil.which("pkexec"):
+        cmd = ["pkexec", "/bin/sh", "-c", script]
+    else:
+        fail("Não achei o 'sudo' neste computador. No Debian, como root:  apt install sudo && "
+             "usermod -aG sudo SEU_USUARIO  (e entre de novo na sessão).")
+        return 1
+    rc = subprocess.run(cmd).returncode
+    if sem_terminal and rc in (126, 127):
+        fail("A senha de administrador não foi confirmada (a janela foi fechada ou a senha estava errada).")
+    return rc
+
+
+def vpn_apply(_args):
+    st = vpn_load()
+    vpn_save(st)  # regrava as configurações (pega mudanças como o DNS)
+    conf = vpn_dir() / f"{VPN_IF}.conf"
+    steps = [
+        ["install", "-d", "-m", "700", "/etc/wireguard"],
+        ["install", "-m", "600", str(conf), f"/etc/wireguard/{VPN_IF}.conf"],
+    ]
+    fw = shutil.which("firewall-cmd")
+    if fw and subprocess.run(["systemctl", "is-active", "--quiet", "firewalld"]).returncode == 0:
+        steps += [
+            ["firewall-cmd", "--permanent", f"--add-port={st['port']}/udp"],
+            ["firewall-cmd", "--permanent", f"--add-port={settings()['port']}/tcp"],
+            ["firewall-cmd", "--permanent", f"--add-port={settings()['vpn_port']}/tcp"],
+            ["firewall-cmd", "--permanent", "--add-port=53/udp"],
+            ["firewall-cmd", "--permanent", "--add-port=53/tcp"],
+            ["firewall-cmd", "--reload"],
+        ]
+    ufw_regras = _ufw_ativo()
+    if ufw_regras:   # libera a porta do WireGuard e tudo o que chega pela interface da VPN (só quem tem chave)
+        steps += [
+            ["ufw", "allow", f"{st['port']}/udp", "comment", "lab: WireGuard"],
+            ["ufw", "allow", "in", "on", VPN_IF, "comment", "lab: tráfego da VPN"],
+        ]
+    # Rootless não abre a porta 53 (DNS) sem isto. Vale para o seu usuário, pouco invasivo.
+    try:
+        limite = int(Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text())
+    except (OSError, ValueError):
+        limite = 1024
+    if limite > 53:
+        steps.append(["sh", "-c",
+                      "echo 'net.ipv4.ip_unprivileged_port_start=53' > /etc/sysctl.d/99-lab-dns.conf"
+                      " && sysctl -q -w net.ipv4.ip_unprivileged_port_start=53"])
+    steps += [
+        ["systemctl", "enable", f"wg-quick@{VPN_IF}"],
+        ["systemctl", "restart", f"wg-quick@{VPN_IF}"],
+    ]
+    say("Vou ativar a VPN neste computador (WireGuard, firewall e a porta dos nomes .lab).")
+    say("O sistema vai pedir a sua senha de administrador, uma vez só. Passos:")
+    for s in steps:
+        say(f"  $ {' '.join(s)}")
+    if como_admin(steps) != 0:
+        die("Não consegui ativar a VPN. Veja a mensagem acima.")
+    ok(f"VPN ativa: interface {VPN_IF}, endereço {VPN_NET}.1, porta {st['port']}/udp.")
+    try:   # marca "a VPN do computador reflete as chaves atuais" (o assistente confere isto)
+        (vpn_dir() / ".aplicado").touch()
+        if ufw_regras:
+            (vpn_dir() / ".ufw-aplicado").touch()
+    except OSError:
+        pass
+    say("  Teste: ligue a VPN no celular e rode, no celular, um ping para " + f"{VPN_NET}.1")
+
+
+def cmd_dns(_args):
+    need_engine()
+    cfg = settings()
+    if not cfg["vpn_bind"]:
+        say("Os nomes .lab só existem com a VPN: defina LAB_VPN_BIND=10.8.0.1 no lab/.env.")
+        return
+    st = container_state(DNS_CONTAINER)
+    say(f"DNS (nomes .{VPN_DOMAIN}): {st or 'nunca iniciado'}  ·  endereço {cfg['vpn_bind']}:53")
+    if (GEN_DNS / "lab.conf").exists():
+        say(f"{D}" + (GEN_DNS / "lab.conf").read_text(encoding="utf-8").strip() + f"{Z}")
+    if st != "running":
+        say(f"Veja o motivo:  {ENGINE} logs {DNS_CONTAINER}")
+
+
+def vpn_on(_args):
+    if como_admin([["systemctl", "start", f"wg-quick@{VPN_IF}"]]) != 0:
+        die("Não consegui ligar a VPN.")
+    ok("VPN ligada.")
+
+
+def vpn_off(_args):
+    if como_admin([["systemctl", "stop", f"wg-quick@{VPN_IF}"]]) != 0:
+        die("Não consegui desligar a VPN.")
+    ok("VPN desligada (os aparelhos ficam sem acesso até  lab vpn on).")
+
+
+def cmd_vpn(args):
+    subs = {"init": vpn_init, "add": vpn_add, "show": vpn_show, "list": vpn_list,
+            "remove": vpn_remove, "apply": vpn_apply, "on": vpn_on, "off": vpn_off}
+    if not args or args[0] not in subs:
+        say(f"""{B}lab vpn{Z}: acesso privado por WireGuard (sem conta, sem internet)
+
+  lab vpn init IP [PORTA]  cria a VPN (IP = o do computador na sua rede)
+  lab vpn add NOME         cria um aparelho (mostra o QR code)
+  lab vpn show NOME        mostra o QR code de novo
+  lab vpn list             lista os aparelhos
+  lab vpn remove NOME      remove um aparelho
+  lab vpn apply            ativa/atualiza no computador (pede a senha de administrador)\n  lab vpn on | off         liga ou desliga a VPN (pede a senha de administrador)""")
+        return
+    subs[args[0]](args[1:])
+
+
+def cmd_versao(_args=None):
+    say(f"lab {VERSAO}")
+
+
+def cmd_help(_args=None):
+    say(f"""{B}lab{Z}: a central da sua internet off
+
+  lab                 mostra o estado de tudo
+  lab up [NOME...]    liga (sem nome: liga tudo e o proxy)
+  lab down [NOME...]  desliga (sem nome: desliga tudo e o proxy)
+  lab restart [NOME]  reinicia
+  lab status          o mesmo que "lab" sem nada
+  lab logs NOME       acompanha os registros (Ctrl+C sai); NOME pode ser "gateway" ou "dns"
+                      (--linhas N mostra as últimas N e --sem-seguir sai em seguida)
+  lab setup NOME      roda a configuração do serviço (pasta, porta, PIN...)
+  lab acao NOME       lista as ações do serviço; lab acao NOME pasta  roda a ação "pasta"
+  lab update [NOME]   baixa a versão nova do serviço (e reinicia, se estiver ligado)
+  lab add PASTA       registra um serviço novo (pasta com lab.json + compose.yaml)
+  lab sync            regenera o proxy e a página inicial (depois de mexer em lab.json)
+  lab open [NOME]     abre a página inicial (ou a do serviço) no navegador
+  lab vpn             acesso privado por WireGuard (lab vpn para ver os comandos)
+  lab instalar        assistente: deixa tudo no ar (VPN, nomes .lab, serviços) do zero
+  lab doctor          confere cada peça (VPN, DNS, proxy, firewall) e diz como consertar
+  lab consertar [ID]  conserta sozinho o que o doctor sabe consertar (pede a senha uma vez só)
+  lab backup          guarda as chaves da VPN (para o caso de formatar o computador)
+  lab backup --listar mostra os backups guardados
+  lab restore         traz as chaves de volta (depois:  lab vpn apply)
+  lab versao          mostra a versão
+
+Saída para programas (janela gráfica etc.): status, doctor, backup --listar, instalar --plano
+e vpn list/show/add aceitam --json. Veja o LEIA-ME.md.
+
+Serviço novo = uma pasta com lab.json e compose.yaml. Veja o LEIA-ME.md.""")
+
+
+COMMANDS = {
+    "up": cmd_up, "ligar": cmd_up, "start": cmd_up,
+    "down": cmd_down, "desligar": cmd_down, "stop": cmd_down, "parar": cmd_down,
+    "restart": cmd_restart, "reiniciar": cmd_restart,
+    "status": cmd_status, "estado": cmd_status,
+    "logs": cmd_logs, "log": cmd_logs,
+    "setup": cmd_setup, "config": cmd_setup,
+    "acao": cmd_acao, "acoes": cmd_acao, "ação": cmd_acao, "ações": cmd_acao,
+    "update": cmd_update, "atualizar": cmd_update,
+    "sync": cmd_sync, "atualizar": cmd_sync,
+    "add": cmd_add, "adicionar": cmd_add,
+    "open": cmd_open, "abrir": cmd_open,
+    "vpn": cmd_vpn, "dns": cmd_dns,
+    "doctor": cmd_doctor, "diagnostico": cmd_doctor, "diagnóstico": cmd_doctor,
+    "instalar": cmd_instalar, "install": cmd_instalar,
+    "consertar": cmd_consertar, "fix": cmd_consertar,
+    "backup": cmd_backup, "restore": cmd_restore, "restaurar": cmd_restore,
+    "versao": cmd_versao, "--versao": cmd_versao, "-v": cmd_versao,
+    "help": cmd_help, "ajuda": cmd_help, "-h": cmd_help, "--help": cmd_help,
+}
+
+
+def main():
+    args = sys.argv[1:]
+    name = args[0] if args else "status"
+    fn = COMMANDS.get(name)
+    if not fn:
+        fail(f"Não conheço o comando '{name}'.")
+        cmd_help()
+        sys.exit(1)
+    try:
+        fn(args[1:])
+    except KeyboardInterrupt:
+        print()
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()

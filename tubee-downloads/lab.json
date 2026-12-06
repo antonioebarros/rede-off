@@ -1,0 +1,9 @@
+{
+  "id": "downloads",
+  "name": "Downloads",
+  "description": "Baixar vídeos e áudios",
+  "icon": "⬇",
+  "container": "tubee-downloads",
+  "port": 8000,
+  "setup": "./downloads.sh setup"
+}

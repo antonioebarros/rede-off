@@ -1,0 +1,34 @@
+# O jeito fácil é rodar  ./tubee  (ele cuida de tudo isto por você).
+# Se preferir à mão: podman compose up -d --build   (ou docker compose ...)
+# Tudo que você precisa ajustar fica no arquivo .env (copie de .env.example).
+services:
+  tubee:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/tubee:latest
+    container_name: tubee
+    ports:
+      # TUBEE_BIND=127.0.0.1 -> só este computador (padrão, mais seguro)
+      # TUBEE_BIND=0.0.0.0   -> toda a rede local (celular, TV, outro PC)
+      - "${TUBEE_BIND:-127.0.0.1}:${TUBEE_PORT:-8000}:8000"
+    # TUBEE_PIN, TUBEE_VAULT_MINUTES e TUBEE_SCAN_TTL (se existirem) vão do .env para dentro do container
+    env_file: .env
+    # Fedora/Bazzite (SELinux): sem isto o container não lê /videos nem grava em /data.
+    # Mais simples que ":Z" nos volumes (que reetiqueta a sua pasta de vídeos inteira e
+    # falha em NTFS/exFAT). Em Debian/Ubuntu/Mint esta linha é ignorada.
+    security_opt:
+      - label=disable
+    volumes:
+      # Sua pasta de vídeos: SOMENTE LEITURA (o Tubee nunca altera seus arquivos)
+      - ${TUBEE_VIDEOS:?defina TUBEE_VIDEOS no arquivo .env}:/videos:ro
+      # Banco do progresso, miniaturas, vídeos convertidos e PIN
+      - ./data:/data
+    networks:
+      - lab
+    restart: unless-stopped
+
+networks:
+  lab:
+    name: lab
+    external: true   # criada pelo ./lab (ou pelo script do serviço) se não existir

@@ -1,0 +1,32 @@
+name: livrex
+
+services:
+  livrex:
+    build:
+      context: .
+      dockerfile: Containerfile
+    container_name: livrex
+    ports:
+      - "127.0.0.1:${LIVREX_PORT:-8100}:8000"
+    # Fedora/Bazzite (SELinux): sem isto o container não lê /livros.
+    # Mais simples que ":Z" no volume (que reetiqueta a sua pasta de livros inteira e falha em
+    # NTFS/exFAT). Em Debian/Ubuntu/Mint esta linha é ignorada.
+    security_opt:
+      - label=disable
+    volumes:
+      # Pasta dos livros: somente leitura
+      - "${LIVREX_BOOKS:-./livros}:/livros:ro"
+      # Capas em cache e posição de leitura
+      - livrex-data:/data
+    networks:
+      - lab
+    restart: unless-stopped
+
+volumes:
+  livrex-data:
+    name: livrex_livrex-data
+
+networks:
+  lab:
+    name: lab
+    external: true   # criada pelo ./lab (ou pelo script do serviço) se não existir

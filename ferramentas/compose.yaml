@@ -1,0 +1,52 @@
+services:
+  ferramentas:
+    image: docker.io/library/nginx:stable-alpine
+    container_name: ferramentas
+    depends_on:
+      - pesquisa-reversa
+    ports:
+      - "${FERRAMENTAS_BIND:-127.0.0.1}:${FERRAMENTAS_PORT:-8140}:80"
+    security_opt:
+      - label=disable
+    volumes:
+      - ./:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - lab
+      - reversa
+    restart: unless-stopped
+
+  pesquisa-reversa:
+    build:
+      context: ./pesquisa-reversa
+      dockerfile: Containerfile
+    image: localhost/pesquisa-reversa:latest
+    container_name: pesquisa-reversa
+    security_opt:
+      - label=disable
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - UPLOAD_DIR=/srv/uploads
+      - IMAGE_TTL_SECONDS=${PESQUISA_REVERSA_TTL:-600}
+      - STRIP_METADATA=${PESQUISA_REVERSA_STRIP_METADATA:-1}
+      - MAX_FILE_SIZE_MB=${PESQUISA_REVERSA_MAX_MB:-15}
+      - PUBLIC_BASE_URL=${PESQUISA_REVERSA_PUBLIC_URL:-}
+      - TUNNEL_PROVIDER=${PESQUISA_REVERSA_TUNNEL:-cloudflared}
+    volumes:
+      - ./pesquisa-reversa/uploads:/srv/uploads
+    # Rede PRÓPRIA: este serviço fala com a internet (túnel) e não pode alcançar Ollama,
+    # Tubee etc. Só o nginx do "ferramentas" enxerga os dois lados.
+    networks:
+      - reversa
+    restart: unless-stopped
+
+networks:
+  lab:
+    name: lab
+    external: true
+  reversa:
+    name: ferramentas-reversa

@@ -1,0 +1,28 @@
+# O jeito fácil é rodar  ./downloads.sh  (ele cuida de tudo isto por você).
+services:
+  tubee-downloads:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/tubee-downloads:latest
+    container_name: tubee-downloads
+    # DL_MUSIC_ENABLED e outras opções vão do .env para dentro do container
+    env_file: .env
+    ports:
+      # DL_BIND=127.0.0.1: só este PC (padrão, mais seguro). 0.0.0.0: também o celular na mesma rede.
+      - "${DL_BIND:-127.0.0.1}:${DL_PORT:-8120}:8000"
+    volumes:
+      # Sua biblioteca de vídeos (ou ./downloads/videos se rodar fora da Rede Off).
+      - ${DL_VIDEOS:-./downloads/videos}:/videos
+      # Sua biblioteca de músicas (ou ./downloads/musicas se rodar fora da Rede Off).
+      - ${DL_MUSIC:-./downloads/musicas}:/music
+      # Histórico de downloads e cache do yt-dlp
+      - ./data:/data
+    networks:
+      - lab
+    restart: unless-stopped
+
+networks:
+  lab:
+    name: lab
+    external: true   # criada pelo ./lab (ou pelo downloads.sh) se não existir

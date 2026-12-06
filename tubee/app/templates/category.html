@@ -1,0 +1,251 @@
+{% extends "base.html" %}
+{% from "_lists.html" import video_list, category_grid, section %}
+{% block title %}{{ cat_data.display_name or cat.name }} · Tubee{% endblock %}
+{% block content %}
+{% set m = cat_data.meta or {} %}
+{% set is_course = m.media_type == 'curso' %}
+{% set total_v = cat_data.total or 0 %}
+{% set watched_v = cat_data.watched_count or 0 %}
+{% set pct_v = ((watched_v / total_v) * 100)|round|int if total_v > 0 else 0 %}
+{% set _TYPE_LABELS = {'anime': 'Anime', 'serie': 'Série', 'filme': 'Filme', 'curso': 'Curso', 'outro': 'Coleção'} %}
+{% set _STATUS_LABELS = {'assistindo': 'Assistindo', 'concluido': 'Concluído', 'na_fila': 'Na fila', 'pausado': 'Pausado'} %}
+
+{% if should_hero %}
+<section class="hero-card" data-cat-id="{{ cat.id }}" data-media-type="{{ m.media_type }}">
+  {% if cat_data.banner_url %}
+  <div class="hero-bg" style="background-image: url('{{ cat_data.banner_url }}');"></div>
+  {% elif cat_data.grid_url %}
+  <div class="hero-bg is-blur" style="background-image: url('{{ cat_data.grid_url }}');"></div>
+  {% elif cat_data.thumb_id %}
+  <div class="hero-bg is-blur" style="background-image: url('/thumb/{{ cat_data.thumb_id }}');"></div>
+  {% endif %}
+  <div class="hero-scrim"></div>
+
+  <div class="hero-inner">
+    <div class="hero-body">
+      <div class="hero-poster">
+        {% if cat_data.grid_url %}
+        <img src="{{ cat_data.grid_url }}" alt="">
+        {% elif cat_data.thumb_id %}
+        <img src="/thumb/{{ cat_data.thumb_id }}" alt="">
+        {% else %}
+        <span class="hero-poster-empty">🎬</span>
+        {% endif %}
+        {% if m.status in _STATUS_LABELS %}
+        <span class="badge {% if m.status == 'concluido' %}badge-green{% else %}badge-gold{% endif %} badge-tl">{{ _STATUS_LABELS[m.status]|upper }}</span>
+        {% elif m.media_type in _TYPE_LABELS %}
+        <span class="badge badge-gold badge-tl">{{ _TYPE_LABELS[m.media_type]|upper }}</span>
+        {% endif %}
+        {% if cat_data.total_size_bytes %}
+        <span class="badge badge-dark badge-br">{{ fmt_size(cat_data.total_size_bytes) }}</span>
+        {% endif %}
+      </div>
+
+      <div class="hero-main">
+        <div class="hero-kicker">
+          {% if cat.hidden %}<span class="lockmark">[oculto]</span> · {% endif %}
+          <span>{{ total_v }} {{ 'AULAS' if is_course else 'VÍDEOS' }}</span>
+          <span class="js-hero-dur"></span>
+        </div>
+
+        <h1 class="hero-title">
+          {{ cat_data.display_name or cat.name }}
+          {% if m.year %}<span class="hero-year">({{ m.year }})</span>{% endif %}
+        </h1>
+
+        <div class="hero-pills js-hero-pills">
+          {% if m.media_type in _TYPE_LABELS %}<span class="pill pill-gold">{{ _TYPE_LABELS[m.media_type] }}</span>{% endif %}
+        </div>
+
+        {% if m.creator or m.genres %}
+        <div class="hero-pills">
+          {% if m.creator %}
+          <span class="pill">{{ 'Instrutor' if is_course else 'Estúdio / Autor' }}: {{ m.creator }}</span>
+          {% endif %}
+          {% if m.genres %}
+          <span class="pill">{{ 'Temas' if is_course else 'Gêneros' }}: {{ m.genres }}</span>
+          {% endif %}
+        </div>
+        {% endif %}
+
+        {% if is_course and total_v > 0 %}
+        <div class="course-box">
+          <div class="course-box-top">
+            <span>Progresso do curso: {{ watched_v }} de {{ total_v }} aulas concluídas</span>
+            <strong>{{ pct_v }}%</strong>
+          </div>
+          <div class="course-bar"><i style="width: {{ pct_v }}%"></i></div>
+        </div>
+        {% endif %}
+
+        {% if m.rating is not none %}
+        {% set stars_n = ((m.rating / 2.0)|round|int) %}
+        <div class="rating-box">
+          <span class="rating-lbl">SUA NOTA</span>
+          <strong class="rating-num">{{ '%.1f'|format(m.rating)|replace('.', ',') }} / 10</strong>
+          <span class="rating-stars">{{ '★' * stars_n }}{{ '☆' * (5 - stars_n) }}</span>
+        </div>
+        {% endif %}
+
+        {% if m.synopsis %}
+        <p class="hero-synopsis">{{ m.synopsis }}</p>
+        {% else %}
+        <p class="hero-synopsis is-empty">Sem sinopse cadastrada — clique em “Editar informações” para adicionar detalhes da obra ou curso.</p>
+        {% endif %}
+      </div>
+
+      <div class="hero-aside">
+        {% if play_id %}
+        <a class="btn btn-primary hero-play" href="/watch/{{ play_id }}">{{ play_label }}</a>
+        {% endif %}
+        <div class="hero-stats">
+          <div class="stat-tile"><strong class="c-blue">{{ total_v }}</strong><span>{{ 'AULAS' if is_course else 'VÍDEOS' }}</span></div>
+          <div class="stat-tile"><strong class="c-green">{{ watched_v }}</strong><span>VISTOS</span></div>
+          <div class="stat-tile"><strong class="c-gold">{{ pct_v }}%</strong><span>CONCLUÍDO</span></div>
+        </div>
+        <button type="button" class="btn hero-edit-btn" id="openMetaEditor">✏ Editar informações</button>
+      </div>
+    </div>
+
+    <div class="hero-mi-wrap">
+      <div class="hero-mi-head">
+        <span>MEDIAINFO</span>
+        <button type="button" class="mi-toggle-btn" id="toggleMediaInfo">Ocultar MediaInfo ▴</button>
+      </div>
+      <div class="hero-mi-body js-mediainfo-body">
+        <p class="mi-loading">Lendo informações técnicas dos vídeos (ffprobe)...</p>
+      </div>
+    </div>
+  </div>
+</section>
+{% else %}
+<header class="cat-head-simple">
+  <div>
+    <h1 class="title">{% if cat.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{{ cat_data.display_name or cat.name }}</h1>
+    <p class="sub">
+      <span>{{ total_v }} vídeo{{ '' if total_v == 1 else 's' }}</span>
+      {% if cat.children %}<span>{{ cat.children|length }} subcategoria{{ '' if cat.children|length == 1 else 's' }}</span>{% endif %}
+      {% if cat_data.total_size_bytes %}<span>{{ fmt_size(cat_data.total_size_bytes) }}</span>{% endif %}
+    </p>
+  </div>
+  <button type="button" class="btn" id="openMetaEditor">✏ Personalizar pasta</button>
+</header>
+{% endif %}
+
+{% if child_cards %}
+<section class="block">
+  <h2 class="block-title">
+    {% if not should_hero %}coleções{% elif is_course %}módulos / pastas{% else %}temporadas / pastas{% endif %}
+    <small>{{ child_cards|length }}</small>
+  </h2>
+  {{ category_grid(child_cards, fmt_size=fmt_size) }}
+</section>
+{% endif %}
+
+{% if cat.videos %}
+<section class="block">
+  <h2 class="block-title">{{ 'aulas' if is_course else 'episódios / vídeos' }}<small>{{ cat.videos|length }}</small></h2>
+  {{ video_list(cat.videos, progress, brief=brief, fmt_dur=fmt_dur, fmt_size=fmt_size, allow_toggle=True) }}
+</section>
+{% endif %}
+
+{% if not cat.videos and not cat.children %}<p class="empty">Esta pasta está vazia.</p>{% endif %}
+
+{# Modal nativo para editar metadados e imagens grid/banner #}
+<dialog class="meta-dialog" id="metaDialog" data-cat-id="{{ cat.id }}">
+  <form method="dialog" class="meta-form" id="metaForm">
+    <div class="meta-dlg-head">
+      <h2>Personalizar: {{ cat.name }}</h2>
+      <button type="button" class="meta-close" id="closeMetaEditor" aria-label="Fechar">✕</button>
+    </div>
+
+    <div class="meta-grid">
+      <label class="meta-field meta-span2">
+        <span>Título de exibição</span>
+        <input type="text" name="display_title" value="{{ m.display_title }}" placeholder="{{ cat.name }}">
+      </label>
+
+      <label class="meta-field">
+        <span>Tipo</span>
+        <select name="media_type">
+          <option value="" {% if not m.media_type %}selected{% endif %}>Automático / Não definido</option>
+          <option value="anime" {% if m.media_type == 'anime' %}selected{% endif %}>Anime</option>
+          <option value="serie" {% if m.media_type == 'serie' %}selected{% endif %}>Série</option>
+          <option value="filme" {% if m.media_type == 'filme' %}selected{% endif %}>Filme</option>
+          <option value="curso" {% if m.media_type == 'curso' %}selected{% endif %}>Curso</option>
+          <option value="outro" {% if m.media_type == 'outro' %}selected{% endif %}>Coleção</option>
+        </select>
+      </label>
+
+      <label class="meta-field">
+        <span>Ano</span>
+        <input type="text" name="year" value="{{ m.year }}" placeholder="Ex: 1998 ou 2025">
+      </label>
+
+      <label class="meta-field meta-span2">
+        <span>Estúdio / Autor / Instrutor</span>
+        <input type="text" name="creator" value="{{ m.creator }}" placeholder="Estúdio, diretor ou instrutor do curso">
+      </label>
+
+      <label class="meta-field meta-span2">
+        <span>Gêneros / Tags (separados por vírgula)</span>
+        <input type="text" name="genres" value="{{ m.genres }}" placeholder="Ex: Animação, Anime, Drama, Sci-Fi">
+      </label>
+
+      <label class="meta-field">
+        <span>Status</span>
+        <select name="status">
+          <option value="" {% if not m.status %}selected{% endif %}>Não definido</option>
+          <option value="assistindo" {% if m.status == 'assistindo' %}selected{% endif %}>Assistindo</option>
+          <option value="concluido" {% if m.status == 'concluido' %}selected{% endif %}>Concluído</option>
+          <option value="na_fila" {% if m.status == 'na_fila' %}selected{% endif %}>Na fila</option>
+          <option value="pausado" {% if m.status == 'pausado' %}selected{% endif %}>Pausado</option>
+        </select>
+      </label>
+
+      <label class="meta-field">
+        <span>Sua nota (0 a 10)</span>
+        <input type="number" name="rating" min="0" max="10" step="0.5" value="{{ '' if m.rating is none else m.rating }}" placeholder="Opcional">
+      </label>
+
+      <label class="meta-field meta-span2">
+        <span>Sinopse / Descrição</span>
+        <textarea name="synopsis" rows="4" placeholder="Sinopse da obra ou descrição / ementa do curso...">{{ m.synopsis }}</textarea>
+      </label>
+    </div>
+
+    <div class="meta-art-box">
+      <h3>Imagens da obra (Capa <code>grid</code> e Banner de fundo)</h3>
+      <p class="meta-art-hint">Aceita JPG, PNG ou WebP (até 12 MB). Você também pode colar arquivos <code>grid.*</code> e <code>banner.*</code> direto na pasta.</p>
+      <div class="meta-art-row">
+        <div class="meta-art-item">
+          <div class="meta-art-preview is-grid" id="previewGrid">
+            {% if cat_data.grid_url %}<img src="{{ cat_data.grid_url }}" alt="">{% else %}<span>Sem capa</span>{% endif %}
+          </div>
+          <div class="meta-art-actions">
+            <label class="btn">Escolher capa<input type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" data-art-upload="grid" hidden></label>
+            <button type="button" class="btn" data-art-delete="grid" {% if not cat_data.grid_is_override %}hidden{% endif %}>Remover</button>
+          </div>
+        </div>
+
+        <div class="meta-art-item">
+          <div class="meta-art-preview is-banner" id="previewBanner">
+            {% if cat_data.banner_url %}<img src="{{ cat_data.banner_url }}" alt="">{% else %}<span>Sem banner</span>{% endif %}
+          </div>
+          <div class="meta-art-actions">
+            <label class="btn">Escolher banner<input type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" data-art-upload="banner" hidden></label>
+            <button type="button" class="btn" data-art-delete="banner" {% if not cat_data.banner_is_override %}hidden{% endif %}>Remover</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p class="meta-error" id="metaError" hidden></p>
+
+    <div class="meta-dlg-foot">
+      <button type="button" class="btn" id="cancelMetaEditor">Cancelar</button>
+      <button type="submit" class="btn btn-primary">Salvar informações</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}

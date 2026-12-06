@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_lists.html" import video_list, category_grid %}
+{% block title %}Busca · Tubee{% endblock %}
+{% block content %}
+<h1 class="title">{% if q %}Resultados para “{{ q }}”{% else %}Busca{% endif %}</h1>
+
+{% if not q %}
+  <p class="empty">Digite parte do nome de um vídeo ou de uma categoria.</p>
+{% elif not cats and not vids %}
+  <p class="empty">Nada encontrado. Se acabou de adicionar arquivos, espere alguns segundos e busque de novo.</p>
+{% endif %}
+
+{% if cat_cards %}
+<section class="block">
+  <h2 class="block-title">categorias<small>{{ cat_cards|length }}</small></h2>
+  {{ category_grid(cat_cards, labels=labels, fmt_size=fmt_size) }}
+</section>
+{% endif %}
+
+{% if vids %}
+<section class="block">
+  <h2 class="block-title">vídeos<small>{{ vids|length }}</small></h2>
+  {{ video_list(vids, progress, numbered=False, labels=labels, brief=brief, fmt_dur=fmt_dur, fmt_size=fmt_size) }}
+</section>
+{% endif %}
+{% endblock %}

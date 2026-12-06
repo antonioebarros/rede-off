@@ -1,0 +1,126 @@
+{% set _TYPE_LABELS = {'anime': 'ANIME', 'serie': 'SÉRIE', 'filme': 'FILME', 'curso': 'CURSO', 'outro': 'COLEÇÃO'} %}
+
+{# Cartão de categoria: pôster vertical 2:3 se tiver `grid`, ou card 16:9 com miniatura #}
+{% macro category_card(c, where=None, fmt_size=None) %}
+{% set m = c.meta or {} %}
+{% set total = c.total or 0 %}
+{% set watched = c.watched_count or 0 %}
+{% if c.has_grid and c.grid_url %}
+<a class="card card-poster" href="/c/{{ c.id }}">
+  <span class="thumb poster-thumb">
+    <img src="{{ c.grid_url }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+    {% if m.media_type in _TYPE_LABELS %}<span class="badge badge-gold badge-tl">{{ _TYPE_LABELS[m.media_type] }}</span>{% endif %}
+    {% if m.rating is not none %}<span class="badge badge-dark badge-tr">★ {{ '%.1f'|format(m.rating)|replace('.', ',') }}</span>{% endif %}
+    {% if total > 0 %}
+      {% if watched >= total %}
+      <span class="badge badge-green badge-br">✓ {{ total }}</span>
+      {% elif watched > 0 %}
+      <span class="badge badge-dark badge-br badge-accent">{{ watched }}/{{ total }}</span>
+      {% else %}
+      <span class="badge badge-dark badge-br">{{ total }} víd.</span>
+      {% endif %}
+    {% endif %}
+    {% if total > 0 and watched > 0 %}
+    <i class="bar-fill" style="width: {{ ((watched / total) * 100)|round|int }}%"></i>
+    {% endif %}
+  </span>
+  <span class="cname">{% if c.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{{ c.display_name or c.name }}</span>
+  <span class="cmeta">
+    {%- if where %}{{ where }} · {% endif -%}
+    {%- if m.year %}{{ m.year }} · {% endif -%}
+    {%- if fmt_size and c.total_size_bytes %}{{ fmt_size(c.total_size_bytes) }}{% else %}{{ total }} vídeo{{ '' if total == 1 else 's' }}{% endif -%}
+  </span>
+</a>
+{% else %}
+<a class="card" href="/c/{{ c.id }}">
+  <span class="thumb">
+    {% if c.thumb_id %}<img src="/thumb/{{ c.thumb_id }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">{% endif %}
+    {% if total > 0 and watched > 0 %}
+    <i class="bar-fill" style="width: {{ ((watched / total) * 100)|round|int }}%"></i>
+    {% endif %}
+  </span>
+  <span class="cname">{% if c.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{{ c.display_name or c.name }}</span>
+  <span class="cmeta">
+    {%- if where %}{{ where }} · {% endif -%}
+    {{ total }} vídeo{{ '' if total == 1 else 's' }}
+    {%- if watched > 0 %} · {{ watched }} vistos{% endif -%}
+    {%- if fmt_size and c.total_size_bytes %} · {{ fmt_size(c.total_size_bytes) }}{% endif -%}
+  </span>
+</a>
+{% endif %}
+{% endmacro %}
+
+{# Grade de categorias separando pôsteres 2:3 de pastas comuns 16:9 #}
+{% macro category_grid(cat_cards, labels=None, fmt_size=None) %}
+{% set posters = cat_cards|selectattr('has_grid')|list %}
+{% set regulars = cat_cards|rejectattr('has_grid')|list %}
+{% if posters %}
+<div class="poster-grid">
+  {% for c in posters %}{{ category_card(c, labels[c.id] if labels else None, fmt_size) }}{% endfor %}
+</div>
+{% endif %}
+{% if regulars %}
+<div class="cards"{% if posters %} style="margin-top: 16px;"{% endif %}>
+  {% for c in regulars %}{{ category_card(c, labels[c.id] if labels else None, fmt_size) }}{% endfor %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{# Lista de vídeos com duração, resolução, botão de assistido e suporte a Lista/Grade #}
+{% macro video_list(videos, progress, numbered=True, labels=None, current=None, brief=None, fmt_dur=None, fmt_size=None, allow_toggle=False) %}
+{% if allow_toggle %}
+<div class="vlist-toolbar">
+  <span class="vlist-count">{{ videos|length }} {{ 'item' if videos|length == 1 else 'itens' }}</span>
+  <div class="vlist-modes">
+    <button type="button" class="mode-btn is-active" data-view-mode="list">☰ Lista</button>
+    <button type="button" class="mode-btn" data-view-mode="grid">⊞ Grade</button>
+  </div>
+</div>
+{% endif %}
+<ul class="videos{% if allow_toggle %} js-video-list{% endif %}" data-mode="list">
+  {% for v in videos %}
+  {% set p = progress.get(v.id, 0) %}
+  {% set vb = (brief or {}).get(v.id) or {} %}
+  {% set watched = p >= 0.90 %}
+  <li data-video-id="{{ v.id }}" class="{% if v.id == current %}current {% endif %}{% if watched %}is-watched{% endif %}"{% if v.id == current %} aria-current="true"{% endif %}>
+    <a class="vrow-link" href="/watch/{{ v.id }}">
+      {% if numbered %}<span class="num">{{ '%02d'|format(loop.index) }}</span>{% endif %}
+      <span class="vthumb-wrap">
+        <img src="/thumb/{{ v.id }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+        <span class="vthumb-dur">{% if fmt_dur and vb.duration %}{{ fmt_dur(vb.duration) }}{% endif %}</span>
+      </span>
+      <span class="vinfo">
+        <span class="vtitle">{{ v.title }}</span>
+        <span class="vsub">
+          {% if labels %}<span class="where">{{ labels[v.id] or 'início' }}</span>{% endif %}
+          <span class="vmeta-res">{% if vb.resolution_tag %}{{ vb.resolution_tag }}{% endif %}</span>
+          {% if v.ext %}<span>{{ v.ext }}</span>{% endif %}
+          {% if fmt_size and v.size_bytes %}<span>{{ fmt_size(v.size_bytes) }}</span>{% endif %}
+          {% if v.subtitles %}<span>{{ v.subtitles|length }} leg.</span>{% endif %}
+          <span class="vmeta-seen">{% if watched %}Assistido{% elif p > 0.01 %}{{ (p * 100)|round|int }}%{% endif %}</span>
+        </span>
+        <span class="bar-line"><i style="width: {{ (p * 100)|round|int }}%"></i></span>
+      </span>
+    </a>
+    {% if not current %}
+    <button type="button" class="vid-watch-btn{% if watched %} is-watched{% endif %}"
+      data-watch-toggle="{{ v.id }}"
+      data-watched="{{ '1' if watched else '0' }}"
+      title="{{ 'Desmarcar como assistido' if watched else 'Marcar como assistido' }}"
+      aria-label="{{ 'Desmarcar como assistido' if watched else 'Marcar como assistido' }}">
+      {{ '✓' if watched else '○' }}
+    </button>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+{# Subcategoria: título + vídeos + sub-subcategorias (recursivo) #}
+{% macro section(cat, progress, brief=None, fmt_dur=None, fmt_size=None) %}
+<section class="block">
+  <h2 class="block-title"><a href="/c/{{ cat.id }}">{% if cat.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{{ cat.name }}</a><small>{{ cat.total() }}</small></h2>
+  {% if cat.videos %}{{ video_list(cat.videos, progress, brief=brief, fmt_dur=fmt_dur, fmt_size=fmt_size) }}{% endif %}
+  {% for child in cat.children %}{{ section(child, progress, brief=brief, fmt_dur=fmt_dur, fmt_size=fmt_size) }}{% endfor %}
+</section>
+{% endmacro %}

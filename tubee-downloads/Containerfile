@@ -1,0 +1,28 @@
+FROM docker.io/library/python:3.12-slim
+
+# ffmpeg e ffprobe (juntam vídeo e áudio, convertem e extraem áudio): binários estáticos,
+# um arquivo cada. Evita instalar ~200 pacotes do Debian (e quase 1 GB) só para isso.
+COPY --from=docker.io/mwader/static-ffmpeg:latest /ffmpeg /usr/local/bin/ffmpeg
+COPY --from=docker.io/mwader/static-ffmpeg:latest /ffprobe /usr/local/bin/ffprobe
+
+# Deno: desde 2025 o yt-dlp precisa de um interpretador de JavaScript para o YouTube.
+# (Se esta linha falhar, veja "Se o build falhar" no README.)
+COPY --from=docker.io/denoland/deno:bin /deno /usr/local/bin/deno
+
+WORKDIR /srv
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# O yt-dlp fica numa camada própria: "./downloads.sh update" troca YTDLP_REFRESH e refaz só esta,
+# sem reinstalar o resto. [default] traz o yt-dlp-ejs, que o YouTube exige.
+ARG YTDLP_REFRESH=0
+RUN pip install --no-cache-dir -U "yt-dlp[default]"
+
+COPY app ./app
+
+ENV DL_VIDEOS_DIR=/videos \
+    DL_MUSIC_DIR=/music \
+    DL_DATA_DIR=/data \
+    PYTHONUNBUFFERED=1
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,0 +1,661 @@
+#!/usr/bin/env bash
+# Tubee: configurar, iniciar e parar com um comando só.
+#
+#   ./tubee            primeira vez: assistente. Depois: inicia (se parado) e mostra o endereço
+#   ./tubee ajuda      lista todos os comandos
+#
+# Este script roda no seu computador (não dentro do container), porque só aqui
+# dá para descobrir o IP da sua rede e trocar a pasta de vídeos.
+
+set -u
+cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" || exit 1
+
+ENV_FILE=".env"
+CONTAINER="tubee"
+IMAGE="localhost/tubee:latest"
+DEFAULT_PORT=8000
+PLACEHOLDER="/caminho/para/os/seus/videos"
+LOG_FILE="${TMPDIR:-/tmp}/tubee-launcher.log"
+
+trap 'printf "\n"; exit 130' INT
+
+# ---------- aparência ----------
+if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ] && [ -z "${NO_COLOR:-}" ]; then
+  B=$'\e[1m'; D=$'\e[2m'; Y=$'\e[33m'; GR=$'\e[32m'; RD=$'\e[31m'; R=$'\e[0m'
+else
+  B=""; D=""; Y=""; GR=""; RD=""; R=""
+fi
+
+say()  { printf '%s\n' "$*"; }
+ok()   { printf '%s✔%s %s\n' "$GR" "$R" "$*"; }
+warn() { printf '%s!%s %s\n' "$Y" "$R" "$*"; }
+fail() { printf '%s✘%s %s\n' "$RD" "$R" "$*" >&2; }
+die()  { fail "$*"; exit 1; }
+
+# ---------- perguntas ----------
+REPLY_VAL=""
+
+need_tty() {
+  [ -t 0 ] || die "Preciso de uma resposta sua, mas isto não está num terminal interativo."
+}
+
+ask() { # ask "pergunta" ["padrão"]  -> resposta em REPLY_VAL
+  local prompt=$1 def=${2:-} ans
+  need_tty
+  if [ -n "$def" ]; then
+    read -r -p "$prompt [$def] " ans || exit 1
+  else
+    read -r -p "$prompt " ans || exit 1
+  fi
+  REPLY_VAL=${ans:-$def}
+}
+
+ask_yn() { # ask_yn "pergunta" s|n  -> retorna 0 para sim
+  local prompt=$1 def=${2:-s} ans hint
+  need_tty
+  if [ "$def" = "s" ]; then hint="S/n"; else hint="s/N"; fi
+  while :; do
+    read -r -p "$prompt [$hint] " ans || exit 1
+    ans=${ans:-$def}
+    case "${ans,,}" in
+      s|sim|y|yes) return 0 ;;
+      n|nao|não|no) return 1 ;;
+    esac
+    say "  Responda com s ou n."
+  done
+}
+
+# ---------- arquivo .env ----------
+env_get() { # env_get CHAVE [padrão]
+  local line v
+  if [ -f "$ENV_FILE" ]; then
+    line=$(grep -E "^[[:space:]]*$1=" "$ENV_FILE" | tail -n1)
+  else
+    line=""
+  fi
+  v=${line#*=}
+  v=${v%$'\r'}
+  case "$v" in
+    \"*\") v=${v#\"}; v=${v%\"} ;;
+    \'*\') v=${v#\'}; v=${v%\'} ;;
+  esac
+  if [ -n "$v" ]; then printf '%s' "$v"; else printf '%s' "${2:-}"; fi
+}
+
+env_set() { # env_set CHAVE VALOR  (troca a linha se existir, senão acrescenta; preserva o resto)
+  local key=$1 val=$2 tmp
+  case "$val" in
+    *\'*)
+      fail "O valor tem aspas simples ('), que o Tubee não consegue gravar com segurança no .env."
+      return 1 ;;
+    *[[:space:]\#\$\"\\\`]*) val="'$val'" ;;
+  esac
+  [ -f "$ENV_FILE" ] || : > "$ENV_FILE"
+  tmp=$(mktemp "${ENV_FILE}.XXXXXX") || return 1
+  K="$key" V="$val" awk '
+    BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"]; done = 0 }
+    $0 ~ ("^[[:space:]]*" k "=") { if (!done) { print k "=" v; done = 1 } ; next }
+    { print }
+    END { if (!done) print k "=" v }
+  ' "$ENV_FILE" > "$tmp" && mv "$tmp" "$ENV_FILE" || { rm -f "$tmp"; return 1; }
+}
+
+is_configured() {
+  local f
+  f=$(env_get TUBEE_VIDEOS)
+  [ -n "$f" ] && [ "$f" != "$PLACEHOLDER" ]
+}
+
+# ---------- Podman / Docker ----------
+ENGINE=""
+COMPOSE=()
+
+detect_engine() {
+  if command -v podman >/dev/null 2>&1; then
+    if podman compose version >/dev/null 2>&1; then ENGINE=podman; COMPOSE=(podman compose); return 0; fi
+    if command -v podman-compose >/dev/null 2>&1; then ENGINE=podman; COMPOSE=(podman-compose); return 0; fi
+  fi
+  if command -v docker >/dev/null 2>&1; then
+    if docker compose version >/dev/null 2>&1; then ENGINE=docker; COMPOSE=(docker compose); return 0; fi
+    if command -v docker-compose >/dev/null 2>&1; then ENGINE=docker; COMPOSE=(docker-compose); return 0; fi
+  fi
+  return 1
+}
+
+need_engine() {
+  [ -n "$ENGINE" ] && return 0
+  detect_engine && return 0
+  fail "Não encontrei Podman (nem Docker) com compose instalado."
+  say "  Instale com:"
+  say "    $(install_hint compose)"
+  say "  Depois rode  ./tubee  de novo."
+  exit 1
+}
+
+container_state() { # running, exited, created... (vazio se não existe)
+  local s
+  s=$("$ENGINE" inspect -f '{{.State.Status}}' "$CONTAINER" 2>/dev/null) || s=""
+  printf '%s' "$s"
+}
+
+image_exists() { "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1; }
+
+# ---------- que tipo de sistema é este? (só para mostrar a dica certa) ----------
+is_atomic() { command -v rpm-ostree >/dev/null 2>&1; }   # Bazzite, Silverblue, Aurora...
+
+install_hint() { # install_hint PACOTE  -> comando de instalação adequado ao sistema
+  case "$1" in
+    compose) # provedor de compose: no Bazzite o Podman já vem, falta só o compose
+      if is_atomic; then printf '%s' "pip install --user podman-compose"
+      elif command -v apt >/dev/null 2>&1; then printf '%s' "sudo apt install podman podman-compose"
+      elif command -v dnf >/dev/null 2>&1; then printf '%s' "sudo dnf install podman podman-compose"
+      else printf '%s' "instale podman e podman-compose pelo gerenciador de pacotes da sua distribuição"; fi ;;
+    qr)
+      if is_atomic; then printf '%s' "brew install qrencode"
+      elif command -v apt >/dev/null 2>&1; then printf '%s' "sudo apt install qrencode"
+      elif command -v dnf >/dev/null 2>&1; then printf '%s' "sudo dnf install qrencode"
+      else printf '%s' "instale o pacote qrencode"; fi ;;
+  esac
+}
+
+firewall_hint() { # firewall_hint PORTA  (vazio se não reconhecer o firewall)
+  if command -v firewall-cmd >/dev/null 2>&1; then
+    printf '%s' "sudo firewall-cmd --add-port=$1/tcp --permanent && sudo firewall-cmd --reload"
+  elif command -v ufw >/dev/null 2>&1; then
+    printf '%s' "sudo ufw allow $1/tcp"
+  fi
+}
+
+# Rede compartilhada com os outros serviços e com a central (./lab). Cria se não existir.
+ensure_network() {
+  "$ENGINE" network inspect lab >/dev/null 2>&1 || "$ENGINE" network create lab >/dev/null 2>&1
+}
+
+published_port() { # porta que o container em execução está usando
+  local l
+  l=$("$ENGINE" port "$CONTAINER" 8000/tcp 2>/dev/null | head -n1) || l=""
+  printf '%s' "${l##*:}"
+}
+
+run_logged() { # run_logged "mensagem" comando...
+  local msg=$1; shift
+  printf '%s ... ' "$msg"
+  if "$@" >"$LOG_FILE" 2>&1; then
+    printf '%sok%s\n' "$GR" "$R"
+    return 0
+  fi
+  printf '%sfalhou%s\n' "$RD" "$R"
+  tail -n 15 "$LOG_FILE" | sed 's/^/    /' >&2
+  say "  Log completo: $LOG_FILE" >&2
+  return 1
+}
+
+# ---------- rede ----------
+is_private_ip() {
+  case "$1" in
+    10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*) return 0 ;;
+  esac
+  return 1
+}
+
+is_bridge_ip() { # pontes internas do Podman/Docker/libvirt: não servem para o celular
+  case "$1" in
+    10.88.*|172.17.*|192.168.122.*|169.254.*) return 0 ;;
+  esac
+  return 1
+}
+
+host_ips() { # IPs prováveis deste computador na rede; o primeiro é o preferido
+  local primary ip
+  primary=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}')
+  [ -n "$primary" ] && printf '%s\n' "$primary"
+  for ip in $(hostname -I 2>/dev/null); do
+    case "$ip" in *:*) continue ;; esac
+    [ "$ip" = "$primary" ] && continue
+    is_private_ip "$ip" || continue
+    is_bridge_ip "$ip" && continue
+    printf '%s\n' "$ip"
+  done
+}
+
+port_in_use() { # 0 se algo já escuta nessa porta
+  if command -v ss >/dev/null 2>&1; then
+    ss -H -ltn "sport = :$1" 2>/dev/null | grep -q .
+  else
+    (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+  fi
+}
+
+find_free_port() {
+  local p=$1
+  while port_in_use "$p" && [ "$p" -lt 65535 ]; do p=$((p + 1)); done
+  printf '%s' "$p"
+}
+
+valid_port() {
+  [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1024 ] && [ "$1" -le 65535 ]
+}
+
+print_qr() { # print_qr URL
+  local out
+  # 1) Gerado dentro do container: não depende de nada instalado no seu computador.
+  if [ "$(container_state)" = "running" ] \
+     && out=$("$ENGINE" exec "$CONTAINER" python -c \
+          "import segno,sys; segno.make(sys.argv[1]).terminal(compact=True, border=2)" "$1" 2>/dev/null) \
+     && [ -n "$out" ]; then
+    say
+    printf '%s\n' "$out"
+    say "  ${D}Aponte a câmera do celular para o QR code.${R}"
+    return 0
+  fi
+  # 2) Plano B: qrencode instalado no computador.
+  if command -v qrencode >/dev/null 2>&1; then
+    say
+    qrencode -t ANSIUTF8 -m 2 "$1"
+    say "  ${D}Aponte a câmera do celular para o QR code.${R}"
+    return 0
+  fi
+  # 3) Sem QR: diz o que fazer.
+  if [ "$(container_state)" = "running" ]; then
+    say "  ${D}Para ver um QR code aqui, rode  ./tubee atualizar  (a imagem atual é antiga e não gera o QR).${R}"
+  else
+    say "  ${D}Dica: para ver um QR code aqui, instale:  $(install_hint qr)${R}"
+  fi
+}
+
+show_access() {
+  local bind port ips=() ip
+  bind=$(env_get TUBEE_BIND 127.0.0.1)
+  port=$(env_get TUBEE_PORT "$DEFAULT_PORT")
+  say
+  say "${B}Abrir o Tubee${R}"
+  say "  Neste computador:  http://localhost:$port"
+  if [ "$bind" = "0.0.0.0" ]; then
+    mapfile -t ips < <(host_ips)
+    if [ "${#ips[@]}" -eq 0 ]; then
+      warn "Não consegui descobrir o IP deste computador. Rode  hostname -I  para ver."
+    else
+      say "  No celular ou TV (ligado no mesmo Wi-Fi):"
+      for ip in "${ips[@]}"; do say "    ${B}http://$ip:$port${R}"; done
+      print_qr "http://${ips[0]}:$port"
+    fi
+    local fw; fw=$(firewall_hint "$port")
+    if [ -n "$fw" ]; then
+      say "  ${D}Se o celular não abrir, o firewall pode estar bloqueando:  $fw${R}"
+    fi
+  else
+    say "  No celular: desligado. Para ligar, rode  ./tubee celular sim"
+  fi
+}
+
+# ---------- fuso horário ----------
+host_timezone() { # fuso do computador, ex.: America/Sao_Paulo (vazio se não achar)
+  local tz=""
+  if command -v timedatectl >/dev/null 2>&1; then
+    tz=$(timedatectl show -p Timezone --value 2>/dev/null) || tz=""
+  fi
+  if [ -z "$tz" ] && [ -L /etc/localtime ]; then
+    tz=$(readlink -f /etc/localtime 2>/dev/null)
+    tz=${tz#*/zoneinfo/}
+  fi
+  if [ -z "$tz" ] && [ -r /etc/timezone ]; then
+    tz=$(head -n1 /etc/timezone 2>/dev/null)
+  fi
+  if [[ "$tz" =~ ^([A-Za-z_]+(/[A-Za-z0-9_+-]+)+|UTC)$ ]]; then printf '%s' "$tz"; fi
+}
+
+ensure_timezone() { # grava TUBEE_TZ no .env se ainda não existir
+  local tz
+  [ -n "$(env_get TUBEE_TZ)" ] && return 0
+  tz=$(host_timezone)
+  [ -n "$tz" ] && env_set TUBEE_TZ "$tz"
+  return 0
+}
+
+# ---------- pasta de vídeos ----------
+normalize_path() {
+  local p=$1
+  p=${p#"${p%%[![:space:]]*}"}      # tira espaços do começo
+  p=${p%"${p##*[![:space:]]}"}      # tira espaços do fim
+  case "$p" in
+    \'*\') p=${p#\'}; p=${p%\'} ;;  # aspas de "arrastar e soltar"
+    \"*\") p=${p#\"}; p=${p%\"} ;;
+  esac
+  p=${p//\\ / }                     # "Meus\ Videos" -> "Meus Videos"
+  case "$p" in
+    "~")   p=$HOME ;;
+    "~/"*) p="$HOME/${p:2}" ;;
+  esac
+  if [ -n "$p" ]; then
+    p=$(readlink -f -- "$p" 2>/dev/null || printf '%s' "$p")
+  fi
+  printf '%s' "$p"
+}
+
+folder_ok() { # confere só se a pasta existe e dá para ler (rápido)
+  local d=$1
+  if [ -z "$d" ]; then fail "Nenhuma pasta informada."; return 1; fi
+  if [ ! -e "$d" ]; then
+    fail "A pasta não existe: $d"
+    say "  Se ela fica num HD externo, confira se o HD está conectado e aberto no gerenciador de arquivos."
+    return 1
+  fi
+  if [ ! -d "$d" ]; then fail "Isso não é uma pasta: $d"; return 1; fi
+  if [ ! -r "$d" ] || [ ! -x "$d" ]; then
+    fail "Sem permissão para ler a pasta: $d"
+    say "  Veja as permissões com:  ls -ld \"$d\""
+    return 1
+  fi
+  return 0
+}
+
+check_videos_dir() { # confere a pasta e conta os vídeos
+  local d=$1 n
+  folder_ok "$d" || return 1
+  n=$(timeout 15 find "$d" -type f \( -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.webm' -o -iname '*.mkv' \) 2>/dev/null | wc -l)
+  if [ "$n" -eq 0 ]; then
+    warn "Ainda não achei vídeos (MP4, MKV, WEBM) nessa pasta. Sem problema se você for adicionar depois."
+  else
+    ok "Encontrei $n vídeo(s) em $d"
+  fi
+  return 0
+}
+
+FOLDER=""
+ask_folder() { # ask_folder [pasta atual]  -> FOLDER
+  local cur=${1:-} p
+  while :; do
+    say
+    say "${B}Qual é a pasta com os seus vídeos?${R}"
+    say "  ${D}Arraste a pasta do gerenciador de arquivos para esta janela, ou digite o caminho${R}"
+    say "  ${D}(ex.: /media/${USER:-$(id -un)}/MeuHD/videos). O Tubee só lê essa pasta, nunca altera.${R}"
+    ask "Pasta:" "$cur"
+    p=$(normalize_path "$REPLY_VAL")
+    if check_videos_dir "$p"; then FOLDER=$p; return 0; fi
+    cur=""
+    say "  Tente de novo (Ctrl+C cancela)."
+  done
+}
+
+# ---------- iniciar ----------
+start_service() {
+  local folder port state build=() running_port
+  folder=$(env_get TUBEE_VIDEOS)
+  port=$(env_get TUBEE_PORT "$DEFAULT_PORT")
+
+  folder_ok "$folder" || { say "  Para escolher outra pasta:  ./tubee pasta"; return 1; }
+  valid_port "$port" || { fail "A porta '$port' no .env não é válida (use um número entre 1024 e 65535)."; return 1; }
+
+  ensure_timezone
+  mkdir -p data || { fail "Não consegui criar a pasta ./data aqui. Confira as permissões desta pasta."; return 1; }
+
+  state=$(container_state)
+  running_port=""
+  [ "$state" = "running" ] && running_port=$(published_port)
+  if [ "$state" != "running" ] || [ "$port" != "$running_port" ]; then
+    if port_in_use "$port"; then
+      local free
+      free=$(find_free_port "$((port + 1))")
+      warn "A porta $port já está sendo usada por outro programa."
+      if ask_yn "Usar a porta $free no lugar?" s; then
+        port=$free
+        env_set TUBEE_PORT "$port" || return 1
+      else
+        say "  Libere a porta $port ou escolha outra com:  ./tubee porta NUMERO"
+        return 1
+      fi
+    fi
+  fi
+
+  if ! image_exists; then
+    build=(--build)
+    say "${D}Primeira vez: o Tubee vai ser montado, isso pode levar alguns minutos.${R}"
+  fi
+
+  ensure_network
+  run_logged "Iniciando o Tubee" "${COMPOSE[@]}" up -d "${build[@]}" || return 1
+
+  printf 'Esperando o Tubee responder ... '
+  if wait_ready "$port"; then
+    printf '%sok%s\n' "$GR" "$R"
+    show_access
+    return 0
+  fi
+  printf '%sfalhou%s\n' "$RD" "$R"
+  fail "O Tubee iniciou, mas não respondeu. Últimas linhas do registro:"
+  "$ENGINE" logs --tail 15 "$CONTAINER" 2>&1 | sed 's/^/    /' >&2
+  return 1
+}
+
+wait_ready() {
+  local port=$1 i state code
+  for i in $(seq 1 60); do
+    state=$(container_state)
+    case "$state" in exited|dead) return 1 ;; esac
+    if command -v curl >/dev/null 2>&1; then
+      code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$port/" 2>/dev/null) || code=000
+      [ "$code" != "000" ] && return 0
+    else
+      (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && return 0
+    fi
+    sleep 0.5
+  done
+  return 1
+}
+
+# ---------- comandos ----------
+cmd_setup() {
+  need_engine
+  say
+  say "${Y}${B}  Tubee${R}  ${D}— sua biblioteca de vídeos pessoal${R}"
+  say "  Vou fazer 2 perguntas e deixar tudo funcionando."
+  ok "Usando $ENGINE"
+
+  ask_folder "$(env_get TUBEE_VIDEOS "")"
+  local folder=$FOLDER bind port
+
+  if [ -n "${LAB_MANAGED:-}" ]; then
+    bind="127.0.0.1"   # rodando pela central (./lab): a rede é dela (VPN); o Tubee fica só neste computador
+  else
+    say
+    say "${B}Quer abrir o Tubee também no celular ou na TV?${R}"
+    say "  ${D}Eles precisam estar no mesmo Wi-Fi. Qualquer aparelho dessa rede poderá abrir o Tubee.${R}"
+    if ask_yn "Liberar acesso pela rede?" s; then bind="0.0.0.0"; else bind="127.0.0.1"; fi
+  fi
+
+  port=$(env_get TUBEE_PORT "$DEFAULT_PORT")
+  valid_port "$port" || port=$DEFAULT_PORT
+
+  if [ ! -f "$ENV_FILE" ] && [ -f .env.example ]; then cp .env.example "$ENV_FILE"; fi
+  env_set TUBEE_VIDEOS "$folder" || exit 1
+  env_set TUBEE_BIND "$bind" || exit 1
+  env_set TUBEE_PORT "$port" || exit 1
+  ok "Configuração salva em $ENV_FILE"
+  say
+  start_service || exit 1
+}
+
+cmd_start() {
+  need_engine
+  if ! is_configured; then cmd_setup; return; fi
+  start_service || exit 1
+}
+
+cmd_default() { # ./tubee sem argumentos
+  need_engine
+  if ! is_configured; then cmd_setup; return; fi
+  if [ "$(container_state)" = "running" ]; then
+    cmd_status
+  else
+    start_service || exit 1
+  fi
+}
+
+cmd_stop() {
+  need_engine
+  if [ "$(container_state)" = "running" ]; then
+    run_logged "Parando o Tubee" "$ENGINE" stop "$CONTAINER" || exit 1
+    say "  Seus vídeos e o progresso continuam guardados. Para voltar:  ./tubee"
+  else
+    say "O Tubee já está parado."
+  fi
+}
+
+cmd_restart() {
+  need_engine
+  [ "$(container_state)" = "running" ] && { run_logged "Parando o Tubee" "$ENGINE" stop "$CONTAINER" || exit 1; }
+  cmd_start
+}
+
+cmd_status() {
+  need_engine
+  local state folder
+  state=$(container_state)
+  say "${B}Tubee${R}"
+  case "$state" in
+    running) ok "Rodando" ;;
+    "")      say "  Ainda não foi iniciado. Rode  ./tubee  para iniciar." ;;
+    *)       warn "Parado ($state). Rode  ./tubee  para iniciar." ;;
+  esac
+  if is_configured; then
+    folder=$(env_get TUBEE_VIDEOS)
+    say "  Pasta de vídeos:   $folder"
+    [ -d "$folder" ] || warn "Essa pasta não foi encontrada agora (HD desconectado?)."
+  else
+    say "  Pasta de vídeos:   ainda não escolhida"
+  fi
+  [ "$state" = "running" ] && show_access
+  return 0
+}
+
+cmd_pasta() {
+  need_engine
+  local was_running=0
+  [ "$(container_state)" = "running" ] && was_running=1
+  if [ $# -ge 1 ]; then
+    FOLDER=$(normalize_path "$*")
+    check_videos_dir "$FOLDER" || exit 1
+  else
+    ask_folder "$(env_get TUBEE_VIDEOS "")"
+  fi
+  if [ ! -f "$ENV_FILE" ] && [ -f .env.example ]; then cp .env.example "$ENV_FILE"; fi
+  env_set TUBEE_VIDEOS "$FOLDER" || exit 1
+  ok "Pasta salva."
+  if [ "$was_running" -eq 1 ]; then
+    start_service || exit 1
+  else
+    say "  Para iniciar:  ./tubee"
+  fi
+}
+
+cmd_celular() {
+  need_engine
+  local want="${1:-}" bind
+  case "${want,,}" in
+    sim|s|on|ligar)      bind="0.0.0.0" ;;
+    nao|não|n|off|desligar) bind="127.0.0.1" ;;
+    "")
+      if ask_yn "Liberar o Tubee para celular/TV na mesma rede?" s; then bind="0.0.0.0"; else bind="127.0.0.1"; fi ;;
+    *) die "Use:  ./tubee celular sim   ou   ./tubee celular nao" ;;
+  esac
+  [ -f "$ENV_FILE" ] || { [ -f .env.example ] && cp .env.example "$ENV_FILE"; }
+  env_set TUBEE_BIND "$bind" || exit 1
+  if [ "$(container_state)" = "running" ]; then
+    start_service || exit 1
+  else
+    ok "Salvo. Vale na próxima vez que o Tubee iniciar (rode  ./tubee)."
+  fi
+}
+
+cmd_porta() {
+  need_engine
+  local p="${1:-}"
+  if [ -z "$p" ]; then ask "Qual porta usar?" "$(env_get TUBEE_PORT "$DEFAULT_PORT")"; p=$REPLY_VAL; fi
+  valid_port "$p" || die "Porta inválida. Use um número entre 1024 e 65535 (ex.: 8080)."
+  [ -f "$ENV_FILE" ] || { [ -f .env.example ] && cp .env.example "$ENV_FILE"; }
+  env_set TUBEE_PORT "$p" || exit 1
+  if [ "$(container_state)" = "running" ]; then
+    start_service || exit 1
+  else
+    ok "Porta $p salva."
+  fi
+}
+
+cmd_logs() {
+  need_engine
+  [ -n "$(container_state)" ] || die "O Tubee ainda não foi iniciado. Rode  ./tubee"
+  exec "$ENGINE" logs -f --tail 50 "$CONTAINER"
+}
+
+cmd_atualizar() {
+  need_engine
+  is_configured || die "Rode  ./tubee  primeiro para configurar."
+  mkdir -p data
+  say "${D}Remontando o Tubee com o código atual. Pode levar alguns minutos.${R}"
+  ensure_network
+  if [ -n "$(container_state)" ]; then
+    run_logged "Substituindo container antigo" "$ENGINE" rm -f "$CONTAINER" || exit 1
+  fi
+  run_logged "Atualizando o Tubee" "${COMPOSE[@]}" up -d --build --force-recreate || exit 1
+  wait_ready "$(env_get TUBEE_PORT "$DEFAULT_PORT")" || warn "Atualizou, mas ainda não respondeu. Veja:  ./tubee logs"
+  show_access
+}
+
+cmd_autostart() {
+  need_engine
+  if [ "$ENGINE" != podman ]; then
+    say "Com Docker, o Tubee volta sozinho quando o serviço do Docker liga (restart: unless-stopped)."
+    say "  Só garanta que o Docker inicia no boot:  sudo systemctl enable docker"
+    return 0
+  fi
+  command -v systemctl >/dev/null 2>&1 && command -v loginctl >/dev/null 2>&1 \
+    || die "Não encontrei systemctl/loginctl; este comando precisa do systemd."
+  local folder; folder=$(env_get TUBEE_VIDEOS)
+  case "$folder" in
+    /run/media/*|/media/*)
+      warn "Seus vídeos estão em $folder (disco montado pelo gerenciador de arquivos)."
+      warn "Esse disco só aparece depois que você entra na sessão; se o Tubee subir antes, ele abre sem vídeos."
+      warn "Para disco permanente, monte por /etc/fstab (ex.: /var/mnt/videos, com nofail) e rode  ./tubee pasta."
+      warn "Se isso acontecer, depois de abrir a sessão basta rodar:  ./tubee reiniciar" ;;
+  esac
+  run_logged "Ligando o início automático com o PC" \
+    bash -c 'loginctl enable-linger "${USER:-$(id -un)}" && systemctl --user enable --now podman-restart.service' \
+    || exit 1
+  ok "Pronto: o Tubee volta sozinho quando o computador ligar."
+}
+
+cmd_ajuda() {
+  cat <<EOF
+${B}Tubee${R}: biblioteca de vídeos pessoal
+
+  ./tubee                 configura na primeira vez; depois inicia e mostra o endereço
+  ./tubee configurar      refaz o assistente (pasta e rede)         (também: setup)
+  ./tubee iniciar         inicia o Tubee         (também: start)
+  ./tubee parar           para o Tubee           (também: stop)
+  ./tubee reiniciar       para e inicia de novo  (também: restart)
+  ./tubee status          mostra se está rodando e o endereço de acesso
+  ./tubee pasta [CAMINHO] escolhe ou troca a pasta de vídeos
+  ./tubee celular [sim|nao]   liga ou desliga o acesso pelo celular/TV
+  ./tubee porta [NUMERO]  troca a porta (padrão: $DEFAULT_PORT)
+  ./tubee logs            acompanha o registro do Tubee (Ctrl+C sai)
+  ./tubee atualizar       remonta o Tubee depois de atualizar o código
+  ./tubee autostart       liga o Tubee junto com o computador (Podman)
+EOF
+}
+
+case "${1:-}" in
+  "")                       cmd_default ;;
+  iniciar|start|up)         cmd_start ;;
+  parar|stop|down)          cmd_stop ;;
+  reiniciar|restart)        cmd_restart ;;
+  status|estado)            cmd_status ;;
+  setup|configurar)         cmd_setup ;;
+  pasta|folder)             shift; cmd_pasta "$@" ;;
+  celular|rede)             shift; cmd_celular "$@" ;;
+  porta|port)               shift; cmd_porta "$@" ;;
+  logs|log)                 cmd_logs ;;
+  atualizar|update|rebuild) cmd_atualizar ;;
+  autostart|boot)           cmd_autostart ;;
+  ajuda|help|-h|--help)     cmd_ajuda ;;
+  *)                        fail "Não conheço o comando '$1'."; say; cmd_ajuda; exit 1 ;;
+esac

@@ -1,0 +1,9 @@
+FROM docker.io/library/debian:13-slim
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends kiwix-tools \
+ && rm -rf /var/lib/apt/lists/*
+
+EXPOSE 8000
+
+CMD ["sh", "-c", "exec kiwix-serve --port=8000 --nodatealiases /data/*.zim"]

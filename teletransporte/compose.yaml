@@ -1,0 +1,25 @@
+name: teletransporte
+
+services:
+  teletransporte:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/teletransporte:latest
+    container_name: teletransporte
+    env_file: .env
+    ports:
+      - "${TELETRANSPORTE_BIND:-127.0.0.1}:${TELETRANSPORTE_PORT:-8130}:8000"
+    security_opt:
+      - label=disable
+    volumes:
+      - "${TELETRANSPORTE_DIR:-/media/andb/hd2/Dados/teletransporte}:/data/recebidos"
+      - ./data:/data/estado
+    networks:
+      - lab
+    restart: unless-stopped
+
+networks:
+  lab:
+    name: lab
+    external: true

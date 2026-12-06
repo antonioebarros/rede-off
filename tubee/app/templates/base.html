@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0c10">
+  <link rel="icon" type="image/png" href="../static/img/favicon.png">
+  <link rel="apple-touch-icon" href="../static/img/apple-touch-icon.png">
+  <title>{% block title %}Tubee{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+
+<body>
+  <div class="wrap">
+
+    <header class="box bar">
+      <div class="brand">
+        <a href="/" aria-label="Tubee, início"><img src="/static/img/logo.png" alt="Tubee"></a>
+        {% if vault_open %}
+        <form method="post" action="/vault/lock"><button class="underscore open" type="submit"
+            title="Fechar o cofre" aria-label="Fechar o cofre">_</button></form>
+        {% else %}
+        <a class="underscore" href="/vault" title="Cofre" aria-label="Cofre">_</a>
+        {% endif %}
+      </div>
+      <form class="search" action="/search" method="get" role="search">
+        <input type="search" name="q" value="{{ q or '' }}" placeholder="buscar ( / )" aria-label="Buscar"
+          maxlength="100">
+        <button class="btn btn-primary" type="submit">pesquisar</button>
+      </form>
+    </header>
+
+    <div class="box ticker" aria-hidden="true">
+      <div class="ticker-track" id="ticker" data-tz="{{ tz }}" data-now="{% block ticker_now %}{% endblock %}">
+        <span class="tick-group"><span class="tick-hi">MINHA BIBLIOTECA DE VÍDEOS PESSOAL</span></span>
+      </div>
+    </div>
+
+    <main class="box page">
+      {% if crumbs %}
+      <nav class="crumbs" aria-label="Caminho">
+        <a href="/">início</a>
+        {% for c in crumbs %}<i>/</i>{% if loop.last and not video %}<strong>{{ c.name }}</strong>{% else %}<a href="/c/{{ c.id }}">{{ c.name }}</a>{% endif %}{% endfor %}
+      </nav>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
+
+  </div>
+  <script src="/static/js/ui.js" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+
+</html>

@@ -1,0 +1,36 @@
+{
+  "id": "pirata",
+  "name": "Rádio Pirata",
+  "description": "Minhas músicas",
+  "icon": "♪",
+  "container": "radiox",
+  "port": 8000,
+  "acoes": [
+    {
+      "id": "configurar",
+      "titulo": "Configurar a Rádio Pirata",
+      "descricao": "Pasta das músicas e porta.",
+      "comando": "./pirata.sh setup"
+    },
+    {
+      "id": "pin",
+      "titulo": "Definir o PIN das pastas privadas",
+      "descricao": "A Rádio Pirata precisa estar ligada.",
+      "comando": "./pirata.sh pin"
+    },
+    {
+      "id": "reindexar",
+      "titulo": "Procurar músicas novas",
+      "descricao": "A Rádio Pirata precisa estar ligada.",
+      "comando": "./pirata.sh rescan",
+      "interativo": false
+    },
+    {
+      "id": "atualizar",
+      "titulo": "Atualizar",
+      "descricao": "Reconstrói a imagem e reinicia.",
+      "comando": "./pirata.sh update",
+      "interativo": false
+    }
+  ]
+}

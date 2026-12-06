@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Ferramentas · rede-off</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0c0e;
+      --card: #14161a;
+      --line: #23262c;
+      --fg: #e8e9eb;
+      --mut: #8a8f98;
+      --acc: #56d28b;
+      --chrono: #00e5ff;
+      --gold: #f2b84b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 16px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      padding: 28px clamp(16px, 4vw, 48px) 40px;
+    }
+    .wrap {
+      max-width: 1000px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 32px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo {
+      font: 600 22px ui-monospace, monospace;
+      text-decoration: none;
+      color: var(--fg);
+    }
+    .logo span { color: var(--acc); }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      border-radius: 16px;
+      padding: 6px 14px;
+      font-size: 13px;
+      color: var(--mut);
+      text-decoration: none;
+      transition: border-color .15s, color .15s;
+    }
+    .badge:hover {
+      border-color: var(--acc);
+      color: var(--fg);
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(26px, 6vw, 34px);
+      font-weight: 600;
+    }
+    p.sub {
+      margin: 6px 0 0;
+      color: var(--mut);
+    }
+    .search {
+      position: relative;
+      max-width: 600px;
+      margin-top: 20px;
+    }
+    .search svg {
+      position: absolute;
+      left: 16px;
+      top: 14px;
+    }
+    .search input {
+      width: 100%;
+      height: 46px;
+      padding: 0 16px 0 44px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      color: var(--fg);
+      font: inherit;
+      outline: none;
+      transition: border-color .15s;
+    }
+    .search input:focus {
+      border-color: var(--acc);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    a.card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 22px;
+      text-decoration: none;
+      color: inherit;
+      min-height: 140px;
+      transition: border-color .15s, transform .15s, background .15s;
+    }
+    a.card:hover, a.card:focus-visible {
+      border-color: var(--acc);
+      transform: translateY(-2px);
+      outline: none;
+    }
+    a.card.c-otempo:hover { border-color: var(--chrono); }
+    a.card.c-editor:hover { border-color: var(--gold); }
+    a.card[hidden] { display: none; }
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 16px;
+    }
+    .ic {
+      font-size: 32px;
+      line-height: 1;
+    }
+    .tag {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, .05);
+      color: var(--mut);
+    }
+    .nm {
+      font-size: 18px;
+      font-weight: 600;
+      margin: 0 0 6px;
+    }
+    .ds {
+      color: var(--mut);
+      font-size: 14px;
+      line-height: 1.4;
+    }
+    footer {
+      border-top: 1px solid var(--line);
+      padding-top: 20px;
+      color: var(--mut);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    code {
+      font-family: ui-monospace, monospace;
+      color: var(--fg);
+      background: rgba(255, 255, 255, .06);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <a class="logo" href="/">ferramentas<span>_</span></a>
+      </div>
+      <a class="badge" id="btn-central" href="http://localhost:8080/">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+          <polyline points="9 22 9 12 15 12 15 22"/>
+        </svg>
+        <span>Voltar à Central</span>
+      </a>
+    </header>
+
+    <main>
+      <h1>Suíte de Ferramentas</h1>
+      <p class="sub">Utilitários, foco e criação offline para a sua rede pessoal.</p>
+
+      <div class="search">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8a8f98" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+        </svg>
+        <input id="busca" type="search" placeholder="Buscar ferramenta..." autocomplete="off">
+      </div>
+    </main>
+
+    <section class="grid" id="grade" aria-label="Ferramentas">
+      <a class="card c-otempo" data-q="o tempo pomodoro foco alarme guardian relógio" href="otempo/">
+        <div class="top">
+          <span class="ic" aria-hidden="true">⏳</span>
+          <span class="tag">Foco & Tempo</span>
+        </div>
+        <div>
+          <div class="nm">O Tempo</div>
+          <div class="ds">Gerenciador de tempo consciente, relógio Pomodoro e alarme anti-distração.</div>
+        </div>
+      </a>
+
+      <a class="card c-editor" data-q="editor de histórias escrita rascunho texto livro" href="editor/">
+        <div class="top">
+          <span class="ic" aria-hidden="true">✍️</span>
+          <span class="tag">Escrita</span>
+        </div>
+        <div>
+          <div class="nm">Editor de Histórias</div>
+          <div class="ds">Ambiente de escrita criativa sem conexões de rede, com fonte Maple Mono e salvamento local.</div>
+        </div>
+      </a>
+
+      <a class="card" data-q="ver depois lista vídeos assistir salvar fila" href="lista/">
+        <div class="top">
+          <span class="ic" aria-hidden="true">📋</span>
+          <span class="tag">Organização</span>
+        </div>
+        <div>
+          <div class="nm">Ver Depois</div>
+          <div class="ds">Lista minimalista de vídeos e conteúdos para assistir com calma.</div>
+        </div>
+      </a>
+
+      <a class="card" data-q="pesquisa reversa imagem busca lens yandex bing tineye saucenao iqdb" href="pesquisa-reversa/">
+        <div class="top">
+          <span class="ic" aria-hidden="true">🔎</span>
+          <span class="tag">Imagem & Busca</span>
+        </div>
+        <div>
+          <div class="nm">Pesquisa Reversa</div>
+          <div class="ds">Envie uma imagem ou URL para buscar em Google Lens, Yandex, Bing, TinEye e outros.</div>
+        </div>
+      </a>
+    </section>
+
+    <footer>
+      Dica: para adicionar uma nova ferramenta estática, basta colar a pasta dela em <code>ferramentas/</code>.
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      // Ajusta o botão "Voltar à Central" para apontar para http://lab se aberto pela VPN
+      var host = location.hostname;
+      var central = document.getElementById("btn-central");
+      if (host.slice(-4) === ".lab" || host === "lab") {
+        central.href = "http://lab";
+      } else {
+        central.href = location.protocol + "//localhost" + (location.port ? ":" + location.port : "") + "/";
+      }
+
+      // Busca e filtro
+      var busca = document.getElementById("busca");
+      var cards = [].slice.call(document.querySelectorAll("a.card"));
+      busca.addEventListener("input", function () {
+        var q = busca.value.trim().toLowerCase();
+        cards.forEach(function (c) {
+          c.hidden = q && c.getAttribute("data-q").indexOf(q) === -1;
+        });
+      });
+      busca.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          var visiveis = cards.filter(function (c) { return !c.hidden; });
+          if (visiveis.length) location.href = visiveis[0].href;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

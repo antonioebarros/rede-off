@@ -1,0 +1,1 @@
+pos-instalacao/ajudante.sh

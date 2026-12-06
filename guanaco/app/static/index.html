@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>guanaco&gt;_</title>
+<link rel="icon" type="image/png" href="/static/guanaco-logo.png">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="backdrop" hidden></div>
+
+<aside id="side">
+  <div class="brand">
+    <img src="/static/guanaco-logo.png" alt="Guanaco" class="brand-logo">
+  </div>
+  <div class="brand-line"></div>
+
+  <button id="new" class="btn-new" type="button">Nova Conversa</button>
+
+  <nav id="list" aria-label="Conversas"></nav>
+
+  <button id="models-btn" class="models-card" type="button" aria-haspopup="dialog">
+    <span class="models-card-top">
+      <span>Gerenciador de Modelos</span>
+      <span class="arrow" aria-hidden="true">↓</span>
+    </span>
+    <span id="status" class="status"><i></i><span>Verificando Ollama…</span></span>
+    <span id="mini-pull" class="mini-pull" hidden>
+      <span id="mini-pull-text">Baixando…</span>
+      <span class="mini-bar"><span id="mini-pull-fill"></span></span>
+    </span>
+  </button>
+</aside>
+
+<main>
+  <header>
+    <button id="menu" type="button" aria-label="Abrir menu">☰</button>
+    <h1 id="title">Nova conversa</h1>
+  </header>
+
+  <section id="log" aria-live="polite"></section>
+
+  <form id="composer">
+    <div id="note" role="status"></div>
+    <div id="chips"></div>
+    <div class="composer-row">
+      <div class="input-box">
+        <div id="input" class="md-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Digite em Markdown… (# título, - lista, > citação, **negrito**, `código` — Enter envia, Shift+Enter quebra linha)"></div>
+        <div class="input-footer">
+          <span id="vis" class="badge" title="Este modelo aceita imagens" hidden>visão</span>
+          <label class="model-pill" aria-label="Selecionar modelo">
+            <select id="model"></select>
+            <span class="pill-arrow" aria-hidden="true">↓</span>
+          </label>
+        </div>
+      </div>
+      <div class="composer-actions">
+        <button id="send" class="btn-action btn-send" type="submit">ENVIAR</button>
+        <button id="attach" class="btn-action btn-attach" type="button" title="Anexar arquivo (ou arraste / cole aqui)">ANEXO</button>
+      </div>
+    </div>
+    <input id="file" type="file" multiple hidden accept="image/*,.pdf,text/*,.md,.json,.csv,.py,.js,.ts,.c,.h,.cpp,.java,.go,.rs,.sh,.yaml,.yml,.toml,.html,.css,.sql,.log,.xml">
+  </form>
+</main>
+
+<dialog id="models-modal" aria-labelledby="mm-title">
+  <div class="mm-wrap">
+    <div class="mm-head">
+      <div>
+        <h2 id="mm-title">Gerenciador de Modelos</h2>
+        <p id="mm-ollama" class="mm-sub">Verificando conexão com o Ollama…</p>
+      </div>
+      <button id="mm-close" class="mm-close" type="button" aria-label="Fechar">✕</button>
+    </div>
+
+    <div class="mm-body">
+      <section class="mm-sec">
+        <h3>Baixar novo modelo</h3>
+        <form id="pull-form" class="pull-form">
+          <input id="pull-input" type="text" placeholder="Nome do modelo (ex: llama3.2:3b, qwen2.5:1.5b, gemma3:4b)" autocomplete="off" spellcheck="false">
+          <button id="pull-go" class="btn-green" type="submit">Baixar</button>
+        </form>
+
+        <div id="pull-box" class="pull-box" hidden>
+          <div class="pull-info">
+            <strong id="pull-name"></strong>
+            <span id="pull-stat">Iniciando…</span>
+          </div>
+          <div class="pull-bar"><div id="pull-fill"></div></div>
+          <div class="pull-foot">
+            <span id="pull-bytes"></span>
+            <button id="pull-cancel" class="btn-outline danger" type="button">Cancelar</button>
+          </div>
+        </div>
+        <div id="pull-err" class="mm-err" role="alert"></div>
+
+        <div class="mm-label">Sugestões recomendadas</div>
+        <div id="mm-presets" class="mm-presets"></div>
+      </section>
+
+      <section class="mm-sec">
+        <div class="mm-sec-head">
+          <h3>Modelos instalados no HD</h3>
+          <button id="mm-refresh" class="btn-outline" type="button">Atualizar</button>
+        </div>
+        <div id="mm-list" class="mm-list"></div>
+      </section>
+    </div>
+  </div>
+</dialog>
+
+<script src="/static/md.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

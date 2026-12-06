@@ -1,0 +1,3 @@
+# Só o necessário (a versão "Essentials" é bem menor que o PySide6 completo).
+PySide6-Essentials>=6.10
+segno>=1.6

@@ -1,0 +1,24 @@
+name: wiki
+
+services:
+  wiki:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/wiki:latest
+    container_name: wiki
+    env_file: .env
+    ports:
+      - "${WIKI_BIND:-127.0.0.1}:${WIKI_PORT:-8150}:8000"
+    security_opt:
+      - label=disable
+    volumes:
+      - "${WIKI_DIR:-/media/andb/hd2/Dados/wikipedia}:/data:ro"
+    networks:
+      - lab
+    restart: unless-stopped
+
+networks:
+  lab:
+    name: lab
+    external: true

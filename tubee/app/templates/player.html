@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_lists.html" import video_list %}
+{% block title %}{{ video.title }} · Tubee{% endblock %}
+{% block ticker_now %}{{ video.title }}{% endblock %}
+{% block content %}
+<div class="player" id="player"
+     data-video-id="{{ video.id }}"
+     data-state="{{ state }}"
+     data-start="{{ saved.position if saved else 0 }}"
+     data-next="{{ next.id if next else '' }}">
+
+  <div class="frame" id="frame">
+    <div class="stage">
+      <video id="video" preload="metadata" playsinline>
+        {% for sub in video.subtitles %}
+        <track kind="subtitles" src="/sub/{{ sub.id }}" srclang="{{ sub.lang or 'und' }}" label="{{ sub.label }}">
+        {% endfor %}
+      </video>
+      <button id="bigplay" class="bigplay" aria-label="Reproduzir">▶</button>
+      <div id="notice" class="notice" hidden></div>
+      <div id="tapfx" class="tapfx"></div>
+      <div id="holdfx" class="holdfx" hidden>▶▶ 2×</div>
+    </div>
+
+    <div class="controls">
+      <input id="seek" class="seek" type="range" min="0" max="1000" value="0" aria-label="Posição">
+      <button id="btn-play" title="Play/Pause (espaço)">▶</button>
+      <button id="btn-back" title="Voltar 10s (←)">−10<span class="u">s</span></button>
+      <button id="btn-fwd" title="Avançar 10s (→)">+10<span class="u">s</span></button>
+      <span id="time" class="time">0:00 / 0:00</span>
+      <button id="btn-mute" title="Mudo (m)">som</button>
+      <input id="volume" class="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+      <button id="btn-more" type="button" title="Velocidade e legendas" aria-label="Mais opções">⋮</button>
+      <div class="more" id="more">
+        <select id="speed" title="Velocidade">
+          <option value="0.75">0.75×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+        {% if video.subtitles %}
+        <select id="subs" title="Legendas (C)">
+          <option value="off">sem legenda</option>
+          {% for sub in video.subtitles %}<option value="{{ loop.index0 }}" data-lang="{{ sub.lang }}">{{ sub.label }}</option>{% endfor %}
+        </select>
+        {% endif %}
+      </div>
+      <button id="btn-full" title="Tela cheia (f)">⛶</button>
+    </div>
+  </div>
+
+  <div class="appplay" id="appplay" hidden>
+    <a class="btn btn-primary" id="btn-app" href="{{ app_intent }}">reproduzir no app</a>
+    <button class="btn" type="button" id="btn-copy" data-url="{{ app_url }}">copiar link</button>
+    <p class="hint">Abre o arquivo original no player que você escolher. Nesse modo o Tubee não salva o progresso nem carrega as legendas.</p>
+  </div>
+
+  <div class="now">
+    <h1 class="vtitle-big">{{ video.title }}</h1>
+  </div>
+  <div class="prevnext">
+    {% if prev %}<a class="btn" href="/watch/{{ prev.id }}">← {{ prev.title }}</a>{% else %}<span></span>{% endif %}
+    {% if next %}<a class="btn" href="/watch/{{ next.id }}">{{ next.title }} →</a>{% endif %}
+  </div>
+
+  {% if queue and queue|length > 1 %}
+  <section class="block">
+    <h2 class="block-title">nesta categoria<small>{{ queue|length }}</small></h2>
+    {{ video_list(queue, progress, current=video.id) }}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/player.js"></script>{% endblock %}

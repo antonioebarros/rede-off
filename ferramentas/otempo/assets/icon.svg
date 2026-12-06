@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+  <defs>
+    <radialGradient id="cyanGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#00e5ff" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#0b0e14" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00e5ff"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+  
+  <rect width="100" height="100" rx="22" fill="#121622" stroke="#1e2638" stroke-width="2"/>
+  <circle cx="50" cy="50" r="38" fill="url(#cyanGlow)"/>
+  
+  <!-- Anel do Relógio -->
+  <circle cx="50" cy="50" r="28" fill="none" stroke="url(#ringGrad)" stroke-width="3.5" stroke-dasharray="140 35" stroke-linecap="round"/>
+  
+  <!-- Ponteiros -->
+  <line x1="50" y1="50" x2="50" y2="33" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+  <line x1="50" y1="50" x2="63" y2="50" stroke="#00e5ff" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="50" cy="50" r="4" fill="#00e5ff"/>
+</svg>

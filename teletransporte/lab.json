@@ -1,0 +1,30 @@
+{
+  "id": "teletransporte",
+  "name": "Teletransporte",
+  "description": "Transferência rápida e privada",
+  "icon": "⚡",
+  "container": "teletransporte",
+  "port": 8000,
+  "acoes": [
+    {
+      "id": "pasta",
+      "titulo": "Abrir pasta de recebidos",
+      "descricao": "Mostra os arquivos recebidos na pasta do computador.",
+      "comando": "./teletransporte.sh pasta"
+    },
+    {
+      "id": "limpar",
+      "titulo": "Limpar todos os arquivos e textos",
+      "descricao": "Apaga os arquivos recebidos e o histórico de recortes.",
+      "comando": "./teletransporte.sh limpar",
+      "interativo": false
+    },
+    {
+      "id": "atualizar",
+      "titulo": "Atualizar",
+      "descricao": "Reconstrói a imagem e reinicia o serviço.",
+      "comando": "./teletransporte.sh update",
+      "interativo": false
+    }
+  ]
+}

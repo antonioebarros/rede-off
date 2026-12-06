@@ -1,0 +1,68 @@
+# ==========================================
+# REGRAS DE PRIVACIDADE E SEGURANÇA (REDE-OFF)
+# ==========================================
+
+# 1. Arquivos de ambiente e segredos locais (NUNCA versionar senhas, PINs ou caminhos)
+.env
+*.env
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+
+# 2. Chaves e backups da VPN WireGuard (sigilo absoluto)
+lab/backup/
+**/vpn-*.json
+**/*.key
+**/*.conf
+!default.conf.example
+
+# 3. Arquivos gerados dinamicamente pelo proxy e DNS do lab
+lab/generated/
+
+# 4. Bancos de dados locais e dados de usuários (histórico, miniaturas, progresso)
+*.db
+*.db-journal
+*.sqlite*
+**/data/
+**/.privado
+
+# 5. Mídias, downloads e arquivos recebidos
+teletransporte/data/
+ferramentas/editor/rascunho/
+**/*.mp4
+**/*.mkv
+**/*.mp3
+**/*.flac
+**/*.epub
+**/*.pdf
+**/*.cbz
+**/*.cbr
+
+# 6. Backups, temporários e caches
+temp/
+*.diff
+*.patch
+*.zip
+*.bak*
+**/*.bak*
+*.tmp
+*~
+.DS_Store
+Thumbs.db
+__pycache__/
+**/*.pyc
+**/*.pyo
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+venv/
+.venv/
+.idea/
+.vscode/
+
+# 7. Sub-repositórios antigos
+**/.git.bak/

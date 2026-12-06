@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05080b">
+<title>Lêgal</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2305080b'/%3E%3Cpath d='M9 7h9a5 5 0 0 1 5 5v13H14a5 5 0 0 1-5-5z' fill='none' stroke='%2356d28b' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top panel">
+    <a class="logo" href="#/" aria-label="Lêgal, início">
+      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><path d="M9 6h9a5 5 0 0 1 5 5v15H14a5 5 0 0 1-5-5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M14 11h5M14 15h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span>lê_gal</span>
+    </a>
+    <button class="us" id="vault-btn" type="button" aria-label="Cofre"></button>
+    <form class="search" id="f" role="search">
+      <label class="sr" for="q">Buscar livro ou pasta</label>
+      <input id="q" type="search" placeholder="buscar ( / )" autocomplete="off" spellcheck="false">
+      <button type="submit">pesquisar</button>
+    </form>
+  </header>
+
+  <main id="app" class="panel"></main>
+</div>
+<dialog id="vault-dlg">
+  <form id="vault-form">
+    <label for="pin">PIN do cofre</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12">
+    <p id="vault-msg" role="status"></p>
+    <div class="row">
+      <button type="button" class="btn" id="vault-cancel">fechar</button>
+      <button type="submit" class="btn primary">abrir</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "id": "tubee",
+  "name": "Tubee",
+  "description": "Meus vídeos",
+  "icon": "▶",
+  "container": "tubee",
+  "port": 8000,
+  "acoes": [
+    {
+      "id": "configurar",
+      "titulo": "Escolher a pasta dos vídeos",
+      "descricao": "Diz ao Tubee onde estão os seus vídeos (ele só lê, nunca altera).",
+      "comando": "./tubee pasta"
+    },
+    {
+      "id": "atualizar",
+      "titulo": "Atualizar",
+      "descricao": "Remonta o Tubee com o código atual.",
+      "comando": "./tubee atualizar",
+      "interativo": false
+    }
+  ]
+}
