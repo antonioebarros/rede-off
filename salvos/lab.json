@@ -3,7 +3,7 @@
   "name": "Salvos",
   "description": "Para ler depois, offline",
   "icon": "★",
-  "container": "salvos",
+  "container": "salvos-gateway",
   "port": 8000,
   "acoes": [
     {
@@ -25,5 +25,9 @@
       "comando": "./salvos.sh update",
       "interativo": false
     }
+  ],
+  "containers_auxiliares": [
+    "salvos",
+    "salvos-saida"
   ]
 }

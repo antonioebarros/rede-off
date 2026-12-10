@@ -8,9 +8,8 @@ services:
     image: localhost/salvos:latest
     container_name: salvos
     env_file: .env
-    ports:
-      # SALVOS_BIND=127.0.0.1: só este PC (padrão). 0.0.0.0: também o celular na mesma rede.
-      - "${SALVOS_BIND:-127.0.0.1}:${SALVOS_PORT:-8110}:8000"
+    environment:
+      - OUTBOUND_PROXY=http://saida:3128
     security_opt:
       - label=disable
     volumes:
@@ -18,10 +17,48 @@ services:
       # dá para copiar, fazer backup e abrir os arquivos sem o Salvos.
       - "${SALVOS_DATA:-/media/andb/hd2/Dados/salvos_aqui}:/data"
     networks:
+      - privada
+    restart: unless-stopped
+
+  entrada:
+    image: docker.io/library/nginx:stable-alpine
+    container_name: salvos-gateway
+    depends_on:
+      - salvos
+    environment:
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+      APP_UPSTREAM: salvos
+    ports:
+      - "127.0.0.1:${SALVOS_PORT:-8110}:8000"
+    volumes:
+      - ../lab/isolamento/ingress.conf.template:/etc/nginx/templates/default.conf.template:ro
+    security_opt:
+      - label=disable
+      - no-new-privileges:true
+    networks:
       - lab
+      - privada
+    restart: unless-stopped
+
+  saida:
+    container_name: salvos-saida
+    build:
+      context: ../lab/isolamento
+      dockerfile: Containerfile
+    networks:
+      - privada
+      - internet
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     restart: unless-stopped
 
 networks:
   lab:
     name: lab
-    external: true   # criada pelo ./lab (ou pelo salvos.sh) se não existir
+    external: true
+  privada:
+    internal: true
+  internet:
+    enable_ipv6: false

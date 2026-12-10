@@ -94,11 +94,13 @@ def safe_path(rel: str, unlocked: bool) -> Path:
     full = BOOKS.joinpath(*parts).resolve()
     if full != BOOKS and BOOKS not in full.parents:
         raise HTTPException(404)
-    current = BOOKS
-    for part in parts[:-1]:
-        current = current / part
-        if not unlocked and (current / PRIVATE_MARK).exists():
-            raise HTTPException(404)
+    if not unlocked:
+        for candidate in (BOOKS.joinpath(*parts), full):
+            current = candidate if candidate.is_dir() else candidate.parent
+            while current != BOOKS:
+                if (current / PRIVATE_MARK).exists():
+                    raise HTTPException(404)
+                current = current.parent
     return full
 
 
@@ -128,7 +130,7 @@ def build_index(include_private: bool):
         here_private = rel in private_dirs
         keep = []
         for d in dirs:
-            if d.startswith("."):
+            if d.startswith(".") or (Path(root) / d).is_symlink():
                 continue
             child = f"{rel}/{d}" if rel else d
             if here_private or (Path(root) / d / PRIVATE_MARK).exists():
@@ -142,7 +144,7 @@ def build_index(include_private: bool):
             children.setdefault(f"{rel}/{d}" if rel else d, set())
         for name in files:
             kind = KINDS.get(Path(name).suffix.lower())
-            if kind is None or name.startswith("."):
+            if kind is None or name.startswith(".") or (Path(root) / name).is_symlink():
                 continue
             path = f"{rel}/{name}" if rel else name
             book = {"path": path, "title": title_of(name), "type": kind, "folder": rel,
@@ -316,7 +318,8 @@ def vault_unlock(body: PinBody, response: Response):
 
 
 @app.post("/api/vault/lock")
-def vault_lock(response: Response):
+def vault_lock(request: Request, response: Response):
+    vault.revoke(request.cookies.get(COOKIE))
     response.delete_cookie(COOKIE, path="/")
     return {"ok": True}
 
@@ -325,7 +328,7 @@ def vault_lock(response: Response):
 def files(rel: str, unlocked: Unlocked):
     full, kind = resolve_book(rel, unlocked)
     return FileResponse(full, media_type=MEDIA[kind], filename=full.name,
-                        content_disposition_type="inline")
+                        content_disposition_type="inline", headers={"Cache-Control": "no-store"})
 
 
 # ---------- capas ----------
@@ -451,7 +454,7 @@ def cover(rel: str, unlocked: Unlocked):
     # livro, a data da pasta muda e a capa é procurada de novo.
     jpg = COVERS / f"{key}.jpg"
     none = COVERS / (hashlib.sha1(f"{key}|{folder_stamp}".encode()).hexdigest() + ".none")
-    headers = {"Cache-Control": "private, max-age=86400"}
+    headers = {"Cache-Control": "no-store"}
     if jpg.exists():
         return FileResponse(jpg, media_type="image/jpeg", headers=headers)
     if none.exists() or time.time() < _retry_after.get(key, 0):

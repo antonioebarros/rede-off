@@ -8,8 +8,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import List
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -25,8 +25,10 @@ DIR_ESTADO.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = DIR_ESTADO / "teletransporte.db"
 
-# Limite por arquivo (MB). 0 = sem limite. Evita encher o HD por engano (ou de propósito).
-MAX_UPLOAD = int(os.environ.get("TELETRANSPORTE_MAX_MB", "4096") or 0) * 1024 * 1024
+# Limite por envio, incluindo os arquivos e a estrutura multipart.
+MAX_UPLOAD_MB = int(os.environ.get("TELETRANSPORTE_MAX_MB", "4096") or "4096")
+MAX_UPLOAD = max(1, min(4096, MAX_UPLOAD_MB or 4096)) * 1024 * 1024
+MAX_UPLOAD_BODY = MAX_UPLOAD + 4 * 1024 * 1024
 # Fotos acima disto não passam pela limpeza de EXIF (ela carrega a imagem na memória).
 MAX_SANITIZAR = 60 * 1024 * 1024
 CHUNK = 1024 * 1024
@@ -127,6 +129,20 @@ def listar_arquivos():
     return {"arquivos": itens}
 
 
+@app.middleware("http")
+async def privacy_and_upload_limit(request: Request, call_next):
+    if request.method == "POST" and request.url.path == "/api/upload":
+        size = request.headers.get("content-length", "")
+        if request.headers.get("transfer-encoding") or not size.isascii() or not size.isdecimal():
+            return JSONResponse({"detail": "Informe o tamanho do envio."}, status_code=411)
+        if len(size) > 12 or int(size) > MAX_UPLOAD_BODY:
+            return JSONResponse({"detail": "O envio passou do limite de tamanho."}, status_code=413)
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.post("/api/upload")
 async def upload_arquivos(
     arquivos: List[UploadFile] = File(...),
@@ -142,7 +158,7 @@ async def upload_arquivos(
             with open(tmp, "wb") as out:
                 while chunk := await arq.read(CHUNK):
                     total += len(chunk)
-                    if MAX_UPLOAD and total > MAX_UPLOAD:
+                    if total > MAX_UPLOAD:
                         raise HTTPException(status_code=413, detail=f"{nome_seguro}: passou do limite de {MAX_UPLOAD // (1024 * 1024)} MB.")
                     out.write(chunk)
 
@@ -169,7 +185,7 @@ async def upload_arquivos(
 def download_arquivo(nome: str):
     nome_limpo = os.path.basename(nome)
     caminho = DIR_RECEBIDOS / nome_limpo
-    if not caminho.is_file():
+    if nome_limpo.startswith(".parte-") or caminho.is_symlink() or not caminho.is_file():
         raise HTTPException(status_code=404, detail="Arquivo não encontrado.")
     return FileResponse(
         path=caminho,
@@ -182,7 +198,7 @@ def download_arquivo(nome: str):
 def preview_arquivo(nome: str):
     nome_limpo = os.path.basename(nome)
     caminho = DIR_RECEBIDOS / nome_limpo
-    if not caminho.is_file() or nome_limpo.startswith(".parte-"):
+    if nome_limpo.startswith(".parte-") or caminho.is_symlink() or not caminho.is_file():
         raise HTTPException(status_code=404, detail="Arquivo não encontrado.")
     mime = PREVIEW_MIME.get(caminho.suffix.lower())
     if mime is None:

@@ -21,6 +21,7 @@ services:
       - label=disable
     volumes:
       - "${MUSIC_PATH:?Set MUSIC_PATH in .env (see .env.example)}:/musica:ro"
+      - "${MUSIC_EXTRA_MOUNT:-./.vazio}:/musica-extra:ro"
       - radiox-data:/data
     networks:
       - lab

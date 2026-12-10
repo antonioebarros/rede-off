@@ -2,6 +2,7 @@ package off.rede.tubee
 
 import android.content.Context
 import android.net.Uri
+import android.security.NetworkSecurityPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
@@ -15,6 +16,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class CategoryItem(val id: String, val name: String, val total: Int, val thumbId: String?)
@@ -46,32 +48,44 @@ data class HomeData(
 data class CategoryData(val name: String, val categories: List<CategoryItem>, val videos: List<VideoItem>)
 
 object TubeeHttp {
-    private val cookieStore = HashMap<String, List<Cookie>>()
+    private val cookieStore = ConcurrentHashMap<String, List<Cookie>>()
+
+    private fun origin(url: HttpUrl) = "${url.scheme}://${url.host}:${url.port}"
 
     val client: OkHttpClient = OkHttpClient.Builder()
+        .followSslRedirects(false)
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .cookieJar(object : CookieJar {
             override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-                val cur = cookieStore[url.host]?.toMutableList() ?: mutableListOf()
-                for (c in cookies) {
-                    cur.removeAll { it.name == c.name }
-                    if (c.value.isNotEmpty()) cur.add(c)
+                val now = System.currentTimeMillis()
+                cookieStore.compute(origin(url)) { _, previous ->
+                    val updated = previous.orEmpty().filter { it.expiresAt > now }.toMutableList()
+                    for (cookie in cookies) {
+                        updated.removeAll {
+                            it.name == cookie.name && it.path == cookie.path && it.domain == cookie.domain
+                        }
+                        if (cookie.expiresAt > now && cookie.value.isNotEmpty()) updated.add(cookie)
+                    }
+                    updated.ifEmpty { null }
                 }
-                cookieStore[url.host] = cur
             }
 
             override fun loadForRequest(url: HttpUrl): List<Cookie> {
                 val now = System.currentTimeMillis()
-                return cookieStore[url.host]?.filter { it.expiresAt >= now } ?: emptyList()
+                return cookieStore[origin(url)]?.filter { it.expiresAt >= now && it.matches(url) } ?: emptyList()
             }
         })
+        .build()
+
+    val publicImageClient: OkHttpClient = client.newBuilder()
+        .cookieJar(CookieJar.NO_COOKIES)
         .build()
 
     fun cookieHeaderFor(urlString: String): String {
         val url = urlString.toHttpUrlOrNull() ?: return ""
         val now = System.currentTimeMillis()
-        val list = cookieStore[url.host]?.filter { it.expiresAt >= now }.orEmpty()
+        val list = cookieStore[origin(url)]?.filter { it.expiresAt >= now && it.matches(url) }.orEmpty()
         return list.joinToString("; ") { "${it.name}=${it.value}" }
     }
 
@@ -83,16 +97,32 @@ object TubeeHttp {
 class TubeeApi(context: Context) {
     private val prefs = context.getSharedPreferences("tubee_prefs", Context.MODE_PRIVATE)
 
-    var baseUrl: String
-        get() = prefs.getString("base_url", "http://tubee.lab") ?: "http://tubee.lab"
-        set(value) {
-            val clean = value.trim().trimEnd('/')
-            val normalized = if (clean.startsWith("http://") || clean.startsWith("https://")) clean else "http://$clean"
-            prefs.edit().putString("base_url", normalized).apply()
-        }
+    val baseUrl: String
+        get() = serverUrl(prefs.getString("base_url", null).orEmpty()) ?: "http://tubee.lab"
 
-    fun fullUrl(path: String): String =
-        if (path.startsWith("http://") || path.startsWith("https://")) path else "$baseUrl$path"
+    fun setServer(value: String): Boolean {
+        val url = serverUrl(value) ?: return false
+        TubeeHttp.clearCookies()
+        prefs.edit().putString("base_url", url).apply()
+        return true
+    }
+
+    private fun serverUrl(value: String): String? {
+        val address = value.trim()
+        val url = (if ("://" in address) address else "http://$address").toHttpUrlOrNull()
+            ?: return null
+        if (url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            url.encodedPath != "/" || url.query != null || url.fragment != null
+        ) return null
+        val policy = NetworkSecurityPolicy.getInstance()
+        if (!url.isHttps && !policy.isCleartextTrafficPermitted(url.host)) return null
+        return url.toString().trimEnd('/')
+    }
+
+    fun fullUrl(path: String): String {
+        require(path.startsWith('/') && !path.startsWith("//") && '\\' !in path)
+        return "$baseUrl$path"
+    }
 
     fun thumbUrl(thumbId: String): String = "$baseUrl/thumb/${Uri.encode(thumbId)}"
 

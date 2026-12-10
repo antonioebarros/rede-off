@@ -153,12 +153,11 @@ class MpvController(context: Context) {
         timePos = 0.0
         duration = 0.0
         pendingSubs = subs
-        if (cookieHeader.isNotEmpty()) {
-            MPVLib.setPropertyString("http-header-fields", "Cookie: $cookieHeader")
-        }
+        val headers = if (cookieHeader.isEmpty()) "" else "Cookie: $cookieHeader"
+        MPVLib.setPropertyString("http-header-fields", headers)
         MPVLib.setPropertyString("vo", "gpu")
         MPVLib.setPropertyBoolean("pause", false)
-        MPVLib.setPropertyString("start", if (startPos > 1.0) "%.1f".format(startPos) else "0")
+        MPVLib.setPropertyString("start", if (startPos > 1.0) startPos.toString() else "0")
         MPVLib.command(arrayOf("loadfile", url, "replace"))
     }
 
@@ -193,7 +192,13 @@ class MpvController(context: Context) {
     }
 
     fun stop() {
-        if (initialized) MPVLib.command(arrayOf("stop"))
+        pendingUrl = null
+        pendingSubs = emptyList()
+        pendingCookieHeader = ""
+        if (initialized) {
+            MPVLib.command(arrayOf("stop"))
+            MPVLib.setPropertyString("http-header-fields", "")
+        }
     }
 
     fun destroy() {

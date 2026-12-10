@@ -1,8 +1,8 @@
-"""Tela Backup: guardar e restaurar as chaves da VPN."""
+"""Guarda e restaura as chaves da VPN e os dados dos apps."""
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from .. import dialogos, tema, textos
@@ -14,7 +14,8 @@ class CartaoBackup(QFrame):
         self.setObjectName("cartao")
         quando = QLabel(textos.quando_humano(b["quando"]) + ("   · mais recente" if mais_novo else ""))
         quando.setFont(tema.fonte_mono(14, True))
-        quem = QLabel(textos.lista_nomes(b["aparelhos"]) if b["valido"] else "Arquivo ilegível")
+        detalhe = "Backup criptografado" if b.get("criptografado") else textos.lista_nomes(b["aparelhos"])
+        quem = QLabel(detalhe if b["valido"] else "Arquivo ilegível")
         quem.setWordWrap(True)
         quem.setStyleSheet(f"color: {tema.MUDO};")
         col = QVBoxLayout()
@@ -93,7 +94,24 @@ class TelaBackup(QWidget):
         self.btn_pasta = QPushButton("Abrir a pasta dos backups")
         self.btn_pasta.setObjectName("link")
         self.btn_pasta.clicked.connect(self._abrir_pasta)
-        raiz.addWidget(self.btn_pasta, 0, Qt.AlignmentFlag.AlignLeft)
+        self.btn_apps = QPushButton("Dados dos apps")
+        apps = QMenu(self.btn_apps)
+        apps.addAction("Guardar playlists da Rádio Pirata", lambda: self._backup_app("pirata"))
+        apps.addAction("Guardar progresso do Tubee", lambda: self._backup_app("tubee"))
+        apps.addSeparator()
+        apps.addAction("Verificar um backup…", lambda: self._abrir_backup_app(restaurar=False))
+        apps.addAction("Restaurar um backup…", lambda: self._abrir_backup_app(restaurar=True))
+        self.btn_apps.setMenu(apps)
+        rodape = QHBoxLayout()
+        rodape.addWidget(self.btn_pasta)
+        rodape.addStretch()
+        rodape.addWidget(self.btn_apps)
+        raiz.addLayout(rodape)
+        self.resultado_apps = QLabel()
+        self.resultado_apps.setTextFormat(Qt.TextFormat.PlainText)
+        self.resultado_apps.setWordWrap(True)
+        self.resultado_apps.hide()
+        raiz.addWidget(self.resultado_apps)
 
         cliente.ocupado_mudou.connect(self._ocupado_mudou)
         cliente.terminou.connect(self._terminou)
@@ -140,11 +158,39 @@ class TelaBackup(QWidget):
         if pasta:
             QDesktopServices.openUrl(QUrl.fromLocalFile(pasta))
 
+    def _backup_app(self, app):
+        self.aviso.hide()
+        self.resultado_apps.hide()
+        self.cliente.executar(["backup", "--dados", app], "guardar dados do app", silencioso=True)
+
+    def _abrir_backup_app(self, restaurar):
+        pasta = (self.dados or {}).get("pasta", "")
+        arquivo, _ = QFileDialog.getOpenFileName(self, "Backup de dados de app", pasta, "Backup criptografado (dados-*.gpg)")
+        if not arquivo:
+            return
+        if restaurar and not dialogos.confirmar(
+            self, "Restaurar dados do app",
+            "O backup vai substituir as playlists ou o progresso do app correspondente.",
+            sim="Restaurar", nao="Cancelar",
+        ):
+            return
+        self.aviso.hide()
+        self.resultado_apps.hide()
+        args = ["restore", "--dados", arquivo] + (["--forcar"] if restaurar else [])
+        self.cliente.executar(args, "restaurar dados do app" if restaurar else "verificar backup do app", silencioso=True)
+
     # ---------- resultado ----------
     def _terminou(self, r):
         if not r.args:
             return
         cmd = r.args[0]
+        if cmd in ("backup", "restore") and r.args[1:2] == ["--dados"]:
+            if r.ok:
+                self.resultado_apps.setText(r.saida.strip())
+                self.resultado_apps.show()
+            else:
+                self._falhou(r)
+            return
         if cmd == "backup" and "--listar" not in r.args:
             if r.ok:
                 self.refrescar()
@@ -186,6 +232,7 @@ class TelaBackup(QWidget):
     # ---------- desenho ----------
     def _ocupado_mudou(self, ocupado):
         self.ocupado = ocupado
+        self.btn_apps.setEnabled(not ocupado)
         self._redesenhar()
 
     def _redesenhar(self):

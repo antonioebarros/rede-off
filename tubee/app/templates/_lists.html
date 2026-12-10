@@ -10,6 +10,7 @@
   <span class="thumb poster-thumb">
     <img src="{{ c.grid_url }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
     {% if m.media_type in _TYPE_LABELS %}<span class="badge badge-gold badge-tl">{{ _TYPE_LABELS[m.media_type] }}</span>{% endif %}
+    {% if c.temp %}<span class="badge badge-temp badge-tl" title="Pasta temporária">TEMPORÁRIA</span>{% endif %}
     {% if m.rating is not none %}<span class="badge badge-dark badge-tr">★ {{ '%.1f'|format(m.rating)|replace('.', ',') }}</span>{% endif %}
     {% if total > 0 %}
       {% if watched >= total %}
@@ -24,7 +25,7 @@
     <i class="bar-fill" style="width: {{ ((watched / total) * 100)|round|int }}%"></i>
     {% endif %}
   </span>
-  <span class="cname">{% if c.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{{ c.display_name or c.name }}</span>
+  <span class="cname">{% if c.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{% if c.temp %}<span class="tempmark" title="Pasta temporária">[temporária]</span> {% endif %}{{ c.display_name or c.name }}</span>
   <span class="cmeta">
     {%- if where %}{{ where }} · {% endif -%}
     {%- if m.year %}{{ m.year }} · {% endif -%}
@@ -39,7 +40,7 @@
     <i class="bar-fill" style="width: {{ ((watched / total) * 100)|round|int }}%"></i>
     {% endif %}
   </span>
-  <span class="cname">{% if c.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{{ c.display_name or c.name }}</span>
+  <span class="cname">{% if c.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{% if c.temp %}<span class="tempmark" title="Pasta temporária">[temporária]</span> {% endif %}{{ c.display_name or c.name }}</span>
   <span class="cmeta">
     {%- if where %}{{ where }} · {% endif -%}
     {{ total }} vídeo{{ '' if total == 1 else 's' }}
@@ -90,7 +91,7 @@
         <span class="vthumb-dur">{% if fmt_dur and vb.duration %}{{ fmt_dur(vb.duration) }}{% endif %}</span>
       </span>
       <span class="vinfo">
-        <span class="vtitle">{{ v.title }}</span>
+        <span class="vtitle">{% if v.temp %}<span class="tempmark" title="Pasta temporária">[temporária]</span> {% endif %}{{ v.title }}</span>
         <span class="vsub">
           {% if labels %}<span class="where">{{ labels[v.id] or 'início' }}</span>{% endif %}
           <span class="vmeta-res">{% if vb.resolution_tag %}{{ vb.resolution_tag }}{% endif %}</span>
@@ -119,7 +120,7 @@
 {# Subcategoria: título + vídeos + sub-subcategorias (recursivo) #}
 {% macro section(cat, progress, brief=None, fmt_dur=None, fmt_size=None) %}
 <section class="block">
-  <h2 class="block-title"><a href="/c/{{ cat.id }}">{% if cat.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{{ cat.name }}</a><small>{{ cat.total() }}</small></h2>
+  <h2 class="block-title"><a href="/c/{{ cat.id }}">{% if cat.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{% if cat.temp %}<span class="tempmark" title="Pasta temporária">[temporária]</span> {% endif %}{{ cat.name }}</a><small>{{ cat.total() }}</small></h2>
   {% if cat.videos %}{{ video_list(cat.videos, progress, brief=brief, fmt_dur=fmt_dur, fmt_size=fmt_size) }}{% endif %}
   {% for child in cat.children %}{{ section(child, progress, brief=brief, fmt_dur=fmt_dur, fmt_size=fmt_size) }}{% endfor %}
 </section>

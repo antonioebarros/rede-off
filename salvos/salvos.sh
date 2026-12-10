@@ -64,7 +64,7 @@ env_set() {  # env_set CHAVE VALOR
 
 data_dir() { env_get SALVOS_DATA; }
 port() { local p; p=$(env_get SALVOS_PORT); echo "${p:-8110}"; }
-bind() { local b; b=$(env_get SALVOS_BIND); echo "${b:-127.0.0.1}"; }
+bind() { echo 127.0.0.1; }
 
 is_running() {
   [ "$(podman inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = "true" ]
@@ -157,13 +157,8 @@ cmd_setup() {
     break
   done
 
-  local b=127.0.0.1
-  say "${D}Abrir também no celular? Qualquer aparelho da sua rede Wi-Fi poderia ler e apagar seus salvos.${Z}"
-  if ask_yn "Liberar o acesso pelo celular (mesma rede)?" n; then b=0.0.0.0; fi
-
   env_set SALVOS_DATA "$dir"
   env_set SALVOS_PORT "$p"
-  env_set SALVOS_BIND "$b"
   ok "Salvo em .env"
 
   if is_running; then
@@ -209,11 +204,10 @@ cmd_start() {
 
 cmd_stop() {
   need_podman
-  if is_running; then
-    podman stop "$NAME" >/dev/null && ok "Salvos parado."
-  else
-    note "O Salvos já está parado."
+  if [ -f "$ENV_FILE" ]; then
+    compose stop || return 1
   fi
+  ok "Parado."
 }
 
 cmd_restart() { cmd_stop; cmd_start; }

@@ -22,6 +22,7 @@ services:
     volumes:
       # Sua pasta de vídeos: SOMENTE LEITURA (o Tubee nunca altera seus arquivos)
       - ${TUBEE_VIDEOS:?defina TUBEE_VIDEOS no arquivo .env}:/videos:ro
+      - ${TUBEE_VIDEOS_EXTRA_MOUNT:-./.vazio}:/videos-extra:ro
       # Banco do progresso, miniaturas, vídeos convertidos e PIN
       - ./data:/data
     networks:

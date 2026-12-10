@@ -321,8 +321,11 @@ BACKUP_SEM_VPN = (
 
 
 def restaurar_explicacao(b: dict, atuais, vpn_existe: bool) -> str:
-    base = (f"Restaurar o backup de {quando_humano(b['quando'])}?\n\n"
-            f"Ele tem {lista_nomes(b['aparelhos'])}.")
+    base = f"Restaurar o backup de {quando_humano(b['quando'])}?\n\n"
+    if b.get("criptografado"):
+        base += "O GnuPG vai pedir a frase secreta do backup."
+    else:
+        base += f"O arquivo legado tem {lista_nomes(b['aparelhos'])}."
     if vpn_existe:
         base += (
             f"\n\nA VPN atual ({lista_nomes(atuais)}) será trocada por essa. "

@@ -11,6 +11,7 @@ import json
 import math
 import subprocess
 import threading
+from functools import lru_cache
 from pathlib import Path
 
 from . import config, db
@@ -50,13 +51,15 @@ def _codec(info: dict, kind: str) -> str | None:
     return None
 
 
-def cache_path(video: Video) -> Path:
+def cache_path(video: Video) -> Path | None:
+    if video.private:
+        return None
     return config.CACHE_DIR / f"{video.id}.mp4"
 
 
 def _cache_fresh(video: Video) -> bool:
     cached = cache_path(video)
-    return cached.exists() and cached.stat().st_mtime >= video.path.stat().st_mtime
+    return cached is not None and cached.exists() and cached.stat().st_mtime >= video.path.stat().st_mtime
 
 
 def playable_path(video: Video) -> Path | None:
@@ -73,6 +76,8 @@ def status(video: Video) -> str:
     """ready | preparing | unsupported | idle (precisa preparar)."""
     if playable_path(video):
         return "ready"
+    if video.private:
+        return "unsupported"
     with _lock:
         if video.id in _preparing:
             return "preparing"
@@ -88,6 +93,8 @@ def _prepare(video: Video) -> None:
             raise RuntimeError("codec de vídeo não suportado para remux")
         config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
         out = cache_path(video)
+        if out is None:
+            return
         tmp = out.parent / (out.name + ".part")
         cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(video.path),
                "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"]
@@ -112,7 +119,40 @@ def start_prepare(video: Video) -> None:
     threading.Thread(target=_prepare, args=(video,), daemon=True).start()
 
 
+def _thumbnail_jpeg(path: Path) -> bytes | None:
+    for seek in ("10", "1", "0"):
+        try:
+            result = subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-ss", seek, "-i", str(path),
+                 "-frames:v", "1", "-vf", "scale=480:480:force_original_aspect_ratio=decrease",
+                 "-q:v", "4", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"],
+                capture_output=True, timeout=10, check=True,
+            )
+        except (subprocess.SubprocessError, OSError):
+            continue
+        if result.stdout:
+            return result.stdout
+    return None
+
+
+@lru_cache(maxsize=64)
+def _private_thumbnail(path: Path, mtime_ns: int, size: int) -> bytes | None:
+    with _thumb_slots:
+        return _thumbnail_jpeg(path)
+
+
+def private_thumbnail(video: Video) -> bytes | None:
+    try:
+        source = video.path.stat()
+    except OSError:
+        return None
+    with _thumb_lock(video.id):
+        return _private_thumbnail(video.path, source.st_mtime_ns, source.st_size)
+
+
 def thumbnail(video: Video) -> Path | None:
+    if video.private:
+        return None
     out = config.CACHE_DIR / "thumbs" / f"{video.id}.jpg"
     try:
         src_mtime = video.path.stat().st_mtime
@@ -131,23 +171,18 @@ def thumbnail(video: Video) -> Path | None:
             return out
         if _thumb_failed.get(video.id) == src_mtime:
             return None
+        jpeg = _thumbnail_jpeg(video.path)
+        if jpeg is None:
+            _thumb_failed[video.id] = src_mtime
+            return None
         out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(f"{video.id}.part.jpg")  # grava à parte: nunca serve JPEG pela metade
-        for seek in ("10", "1", "0"):  # vídeos curtos: tenta mais cedo
-            try:
-                subprocess.run(
-                    ["ffmpeg", "-y", "-v", "error", "-ss", seek, "-i", str(video.path),
-                     "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(tmp)],
-                    capture_output=True, timeout=60,
-                )
-            except (subprocess.SubprocessError, OSError):
-                continue
-            if tmp.exists():
-                tmp.replace(out)
-                return out
-        tmp.unlink(missing_ok=True)
-        _thumb_failed[video.id] = src_mtime
-        return None
+        tmp = out.with_name(f"{video.id}.part.jpg")
+        try:
+            tmp.write_bytes(jpeg)
+            tmp.replace(out)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return out
 
 
 # --- MediaInfo detalhado (ffprobe com cache em SQLite) ---------------------

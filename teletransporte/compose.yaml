@@ -9,7 +9,7 @@ services:
     container_name: teletransporte
     env_file: .env
     ports:
-      - "${TELETRANSPORTE_BIND:-127.0.0.1}:${TELETRANSPORTE_PORT:-8130}:8000"
+      - "127.0.0.1:${TELETRANSPORTE_PORT:-8130}:8000"
     security_opt:
       - label=disable
     volumes:

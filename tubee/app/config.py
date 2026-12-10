@@ -18,6 +18,7 @@ def _env_int(name: str, default: int) -> int:
 
 
 VIDEOS_DIR = Path(os.environ.get("TUBEE_VIDEOS_DIR", "/videos"))
+VIDEOS_EXTRA_DIR = Path(os.environ.get("TUBEE_VIDEOS_EXTRA_DIR", "/videos-extra"))
 DATA_DIR = Path(os.environ.get("TUBEE_DATA_DIR", "/data"))
 CACHE_DIR = DATA_DIR / "cache"
 ART_DIR = DATA_DIR / "art"

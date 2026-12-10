@@ -250,8 +250,9 @@ class TelaAssistente(QWidget):
 
         self._radio_restaurar = self._radio_nova = None
         if b:
+            detalhe = "criptografado" if b.get("criptografado") else textos.lista_nomes(b["aparelhos"])
             self._radio_restaurar = QRadioButton(
-                f"Restaurar o backup de {textos.quando_humano(b['quando'])} ({textos.lista_nomes(b['aparelhos'])})")
+                f"Restaurar o backup de {textos.quando_humano(b['quando'])} ({detalhe})")
             self._radio_nova = QRadioButton("Criar uma VPN nova (os aparelhos precisarão ler um QR code novo)")
             self._radio_restaurar.setChecked(True)
             self.campos_lay.addWidget(self._radio_restaurar)

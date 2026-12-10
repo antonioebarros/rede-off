@@ -56,7 +56,7 @@ Abra `http://localhost:8090` (ou `http://<ip-do-pc>:8090` no celular). No Window
 Para definir o PIN com compose:
 
 ```bash
-docker exec -it radiox sh -c 'umask 077; printf "PIN (mínimo 6 caracteres): "; stty -echo; read p; stty echo; echo; if [ ${#p} -ge 6 ]; then echo "$p" > /data/pin.txt; else echo "muito curto"; fi'
+docker exec -it radiox python -c 'import getpass; from pathlib import Path; from app.pin import store; p=getpass.getpass("PIN: "); assert len(p) >= 6; store(Path("/data"), p)'
 ```
 
 > O script `radiox.sh` é feito para Linux (bash). Desenvolvi e testei o Radio X no Linux Mint com Podman. O suporte a Fedora/Bazzite (SELinux, firewalld) veio depois; Docker, Windows e macOS via Compose devem funcionar, mas não foram testados.

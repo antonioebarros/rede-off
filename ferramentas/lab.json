@@ -4,5 +4,8 @@
   "description": "Utilitários, foco e escrita",
   "icon": "✦",
   "container": "ferramentas",
-  "port": 80
+  "port": 80,
+  "containers_auxiliares": [
+    "pesquisa-reversa"
+  ]
 }

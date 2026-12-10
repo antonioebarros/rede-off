@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -10,10 +11,12 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from server import (
+    CLOUDFLARED_SHA256,
     PublicMediaServer,
     ReverseSearchServer,
     ServerConfig,
@@ -123,7 +126,10 @@ class TestHelpers(unittest.TestCase):
             fake_bin = bin_dir / "cloudflared"
             fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
             fake_bin.chmod(0o755)
-            self.assertEqual(ensure_cloudflared(bin_dir), str(fake_bin))
+            with patch("server.shutil.which", return_value=None), patch.dict(
+                CLOUDFLARED_SHA256, {cloudflared_asset_name(): hashlib.sha256(fake_bin.read_bytes()).hexdigest()}
+            ):
+                self.assertEqual(ensure_cloudflared(bin_dir), str(fake_bin))
 
 
 class TestServerEndpoints(unittest.TestCase):
@@ -179,7 +185,7 @@ class TestServerEndpoints(unittest.TestCase):
 
         self.assertTrue(data["is_local"])
         self.assertTrue(data["filename"].endswith(".png"))
-        self.assertEqual(len(data["engines"]), 6)
+        self.assertEqual(data["engines"], [])
 
         with urlopen(data["image_url"]) as media_resp:
             self.assertEqual(media_resp.status, 200)
@@ -240,6 +246,11 @@ class TestServerEndpoints(unittest.TestCase):
             headers={"Content-Type": content_type, "Content-Length": str(len(body))},
             method="POST",
         )
+        with self.assertRaises(HTTPError) as denied:
+            urlopen(req)
+        self.assertEqual(denied.exception.code, 403)
+        self.assertEqual(list(self.config.upload_dir.iterdir()), [])
+        req.add_header("X-Publish-Image", "yes")
         with urlopen(req) as resp:
             self.assertEqual(resp.status, 201)
             data = json.loads(resp.read())
@@ -406,9 +417,10 @@ class TestTunnelLifecycle(unittest.TestCase):
 
 
 class TestStripMetadata(unittest.TestCase):
-    def test_gif_passes_through_and_garbage_raises(self) -> None:
+    def test_gif_and_garbage_are_rejected(self) -> None:
         gif = b"GIF89a" + b"\x00" * 20
-        self.assertEqual(strip_image_metadata(gif, ".gif"), gif)
+        with self.assertRaises(ValueError):
+            strip_image_metadata(gif, ".gif")
         with self.assertRaises(ValueError):
             strip_image_metadata(b"nao sou imagem", ".jpg")
 

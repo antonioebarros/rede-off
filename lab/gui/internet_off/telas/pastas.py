@@ -13,6 +13,7 @@ from .. import dialogos, tema
 SERVICOS_PASTAS = [
     ("tubee", "Tubee", [
         ("TUBEE_VIDEOS", "Pasta dos vídeos", ""),
+        ("TUBEE_VIDEOS_EXTRA", "Pasta temporária / criptografada (opcional)", ""),
     ]),
     ("tubee-downloads", "Tubee Downloads", [
         ("DL_VIDEOS", "Pasta dos vídeos", ""),
@@ -20,22 +21,19 @@ SERVICOS_PASTAS = [
     ]),
     ("pirata", "Rádio Pirata", [
         ("MUSIC_PATH", "Pasta das músicas", ""),
+        ("MUSIC_EXTRA_PATH", "Pasta temporária / criptografada (opcional)", ""),
     ]),
     ("legal", "Lêgal", [
         ("LIVREX_BOOKS", "Pasta dos livros", "./livros"),
     ]),
     ("salvos", "Salvos", [
-        ("SALVOS_DATA", "Pasta dos artigos salvos", "/media/andb/hd2/Dados/salvos_aqui"),
+        ("SALVOS_DATA", "Pasta dos artigos salvos", "Dados/salvos_aqui"),
     ]),
     ("teletransporte", "Teletransporte", [
-        ("TELETRANSPORTE_DIR", "Pasta de recebidos", "/media/andb/hd2/Dados/teletransporte"),
-    ]),
-    ("guanaco", "Guanaco", [
-        ("OLLAMA_DATA", "Pasta dos modelos (Ollama)", "/media/andb/hd2/Dados/ollama"),
-        ("GUANACO_DATA", "Pasta das conversas", "/media/andb/hd2/Dados/guanaco"),
+        ("TELETRANSPORTE_DIR", "Pasta de recebidos", "Dados/teletransporte"),
     ]),
     ("wiki", "wiki_", [
-        ("WIKI_DIR", "Pasta dos arquivos .zim", "/media/andb/hd2/Dados/wikipedia"),
+        ("WIKI_DIR", "Pasta dos arquivos .zim", "Dados/wikipedia"),
     ]),
 ]
 
@@ -89,6 +87,7 @@ class _LinhaPasta(QWidget):
         self.var = var
         self.padrao = padrao
         self.ao_salvar = ao_salvar
+        self.opcional = "(opcional)" in rotulo or var.endswith(("_EXTRA", "_EXTRA_PATH"))
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 4, 0, 4)
@@ -120,6 +119,10 @@ class _LinhaPasta(QWidget):
         linha.addWidget(self.campo, 1)
         linha.addWidget(self.btn_escolher)
         linha.addWidget(self.btn_salvar)
+        if self.opcional:
+            self.btn_limpar = QPushButton("Limpar")
+            self.btn_limpar.clicked.connect(self._limpar)
+            linha.addWidget(self.btn_limpar)
         linha.addWidget(self.btn_abrir)
         lay.addLayout(linha)
 
@@ -140,8 +143,12 @@ class _LinhaPasta(QWidget):
     def _atualizar_status(self, valor: str):
         efetivo = self._caminho_efetivo(valor)
         if efetivo is None:
-            self.status.setText("não configurada")
-            self.status.setStyleSheet(f"color: {tema.AMARELO}; font-size: 12px;")
+            if self.opcional:
+                self.status.setText("opcional (não definida)")
+                self.status.setStyleSheet(f"color: {tema.MUDO}; font-size: 12px;")
+            else:
+                self.status.setText("não configurada")
+                self.status.setStyleSheet(f"color: {tema.AMARELO}; font-size: 12px;")
             self.btn_abrir.setEnabled(False)
         elif efetivo.is_dir():
             self.status.setText("✓ pasta encontrada")
@@ -164,8 +171,12 @@ class _LinhaPasta(QWidget):
     def _salvar_digitado(self):
         self._gravar(self.campo.text().strip())
 
+    def _limpar(self):
+        self.campo.setText("")
+        self._gravar("")
+
     def _gravar(self, valor: str):
-        if not valor:
+        if not valor and not self.opcional:
             QMessageBox.information(self, "Pastas", f"Informe ou escolha uma pasta para {self.var}.")
             return
         updates = {self.var: valor}
@@ -226,6 +237,8 @@ class TelaPastas(QWidget):
             cab.setFont(tema.fonte_mono(15, True))
             cl.addWidget(cab)
             for var, rotulo, padrao in campos:
+                if padrao.startswith("Dados/"):
+                    padrao = str(self.pasta_raiz.parent / padrao)
                 linha = _LinhaPasta(pasta_s, sid, nome, var, rotulo, padrao, self._apos_salvar)
                 self._linhas.append(linha)
                 cl.addWidget(linha)

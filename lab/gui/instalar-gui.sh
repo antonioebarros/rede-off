@@ -83,14 +83,12 @@ fi
 
 passo 3/4 "Guardar onde o lab mora"
 mkdir -p "$(dirname "$CONFIG")"
-"$VENV/bin/python" - "$CONFIG" "$PASTA_LAB" <<'PY'
-import json, sys
-try:
-    dados = json.load(open(sys.argv[1], encoding="utf-8"))
-except (OSError, ValueError):
-    dados = {}
-dados["pasta_lab"] = sys.argv[2]     # mantém as preferências já guardadas
-open(sys.argv[1], "w", encoding="utf-8").write(json.dumps(dados, indent=2) + "\n")
+PYTHONPATH="$AQUI" "$VENV/bin/python" -B - "$CONFIG" "$PASTA_LAB" <<'PY'
+import sys
+from pathlib import Path
+from launcher import salvar_pasta_lab
+
+salvar_pasta_lab(Path(sys.argv[2]), Path(sys.argv[1]))
 PY
 diz "  $PASTA_LAB"
 

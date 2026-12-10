@@ -65,7 +65,7 @@ env_set() {  # env_set CHAVE VALOR
 }
 
 port() { local p; p=$(env_get DL_PORT); echo "${p:-8120}"; }
-bind() { local b; b=$(env_get DL_BIND); echo "${b:-127.0.0.1}"; }
+bind() { echo 127.0.0.1; }
 
 is_running() {
   [ "$(podman inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = "true" ]
@@ -137,9 +137,11 @@ check_space() {
   done
 }
 
-build_image() {  # build_image [refresh]  (refresh = baixa um yt-dlp novo)
+build_image() {
   local arg=()
-  [ "${1:-}" = refresh ] && arg=(--build-arg "YTDLP_REFRESH=$(date +%s)")
+  if [ -n "${YTDLP_VERSION:-}" ]; then
+    arg=(--build-arg "YTDLP_VERSION=$YTDLP_VERSION")
+  fi
   mkdir -p data/tmp
   check_space || return 1
   say "Construindo a imagem... (na primeira vez baixa o ffmpeg, o Deno e o yt-dlp; pode levar alguns minutos)"
@@ -193,10 +195,6 @@ cmd_setup() {
     break
   done
 
-  b=127.0.0.1
-  say "${D}Abrir também para outros aparelhos da rede? Eles poderiam mandar o seu PC baixar coisas.${Z}"
-  if ask_yn "Liberar o acesso pela rede (celular, TV...)?" n; then b=0.0.0.0; fi
-
   env_set DL_VIDEOS "$vids"
   if [ -n "$music" ]; then
     env_set DL_MUSIC "$music"; env_set DL_MUSIC_ENABLED 1
@@ -205,7 +203,6 @@ cmd_setup() {
     env_set DL_MUSIC ./data/sem-musica; env_set DL_MUSIC_ENABLED 0
   fi
   env_set DL_PORT "$p"
-  env_set DL_BIND "$b"
   ok "Salvo em .env"
 
   if is_running; then
@@ -253,11 +250,10 @@ cmd_start() {
 
 cmd_stop() {
   need_podman
-  if is_running; then
-    podman stop "$NAME" >/dev/null && ok "Tubee Downloads parado."
-  else
-    note "Já está parado."
+  if [ -f "$ENV_FILE" ]; then
+    compose stop || return 1
   fi
+  ok "Parado."
 }
 
 cmd_restart() { cmd_stop; cmd_start; }
@@ -265,7 +261,7 @@ cmd_restart() { cmd_stop; cmd_start; }
 cmd_update() {  # baixa um yt-dlp novo e refaz a imagem (use quando algum site parar de funcionar)
   need_podman
   [ -f "$ENV_FILE" ] || { cmd_setup; return; }
-  build_image refresh || { err "A atualização falhou."; return 1; }
+  build_image || { err "A atualização falhou."; return 1; }
   podman rm -f "$NAME" >/dev/null 2>&1
   ensure_network
   mkdir -p data/sem-musica

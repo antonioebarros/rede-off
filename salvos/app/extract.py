@@ -22,7 +22,6 @@ MAX_IMG = 8 * 1024 * 1024
 MAX_IMGS = 40
 MAX_IMG_TOTAL = 40 * 1024 * 1024
 MIN_WORDS = 40
-ALLOW_PRIVATE = os.environ.get("SALVOS_ALLOW_PRIVATE") == "1"
 
 
 class SalvarErro(Exception):
@@ -45,24 +44,28 @@ class Article:
 
 
 # ---------- segurança: só sites da internet, nunca a sua rede ----------
+OUTBOUND_PROXY = os.environ.get("OUTBOUND_PROXY", "")
+
 
 def check_url(url):
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise SalvarErro("Use um endereço que comece com http:// ou https://")
     host = parts.hostname
+    if parts.username is not None or parts.password is not None:
+        raise SalvarErro("Endereços com credenciais são recusados.")
+    if OUTBOUND_PROXY:
+        return  # o proxy valida o destino e estabelece a conexão
     try:
         infos = socket.getaddrinfo(host, parts.port or (443 if parts.scheme == "https" else 80),
                                    proto=socket.IPPROTO_TCP)
     except socket.gaierror:
         raise SalvarErro(f"Não consegui encontrar o site “{host}”. Confira o endereço e a conexão.")
-    if ALLOW_PRIVATE:
-        return
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
         if not ip.is_global:
             raise SalvarErro("Esse endereço aponta para dentro da sua própria rede, então foi bloqueado "
-                             "por segurança. (Para liberar: SALVOS_ALLOW_PRIVATE=1)")
+                             "por segurança.")
 
 
 def _get(client, url, limit):
@@ -227,7 +230,7 @@ def _meta(doc, *keys):
 
 
 def fetch_article(url, item_id):
-    with httpx.Client(follow_redirects=False, timeout=httpx.Timeout(15.0, connect=8.0),
+    with httpx.Client(proxy=OUTBOUND_PROXY or None, trust_env=False, follow_redirects=False, timeout=httpx.Timeout(15.0, connect=8.0),
                       headers={"User-Agent": UA, "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
                                "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8"}) as client:
         final_url, ctype, raw, headers = _get(client, url, MAX_HTML)

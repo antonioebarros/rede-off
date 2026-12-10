@@ -1,21 +1,26 @@
-import os, re, mimetypes, hashlib, hmac, secrets, sqlite3, threading, time, unicodedata
+from pathlib import Path
+import os, re, mimetypes, hashlib, secrets, sqlite3, threading, time, unicodedata
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from .guard import Guard
+from . import pin
 
 MUSIC = os.environ.get("MUSIC_DIR", "/musica")
+MUSIC_EXTRA = os.environ.get("MUSIC_EXTRA_DIR", "/musica-extra")
+EXTRA_PREFIX = "@extra/"
+EMBEDDED_PREFIX = "/embedded/"
 DATA = os.environ.get("DATA_DIR", "/data")
 AUDIO = {".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".m4b", ".aac", ".wav"}
 IMG = (".jpg", ".jpeg", ".png", ".webp")
 MIME = {".mp3": "audio/mpeg", ".flac": "audio/flac", ".ogg": "audio/ogg", ".oga": "audio/ogg",
         ".opus": "audio/ogg", ".m4a": "audio/mp4", ".m4b": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav"}
 NUM = re.compile(r"^\s*(?:\d{1,3}\s*[-._)]+\s*|0\d\s+)")
-SCHEMA = """CREATE TABLE IF NOT EXISTS artists(id TEXT PRIMARY KEY,name,cover,sort,priv);
-CREATE TABLE IF NOT EXISTS albums(id TEXT PRIMARY KEY,artist_id,name,cover,pos,priv);
-CREATE TABLE IF NOT EXISTS tracks(id TEXT PRIMARY KEY,album_id,title,path,ext,pos);"""
+SCHEMA = """CREATE TABLE IF NOT EXISTS artists(id TEXT PRIMARY KEY,name,cover,sort,priv,temp);
+CREATE TABLE IF NOT EXISTS albums(id TEXT PRIMARY KEY,artist_id,name,cover,pos,priv,temp);
+CREATE TABLE IF NOT EXISTS tracks(id TEXT PRIMARY KEY,album_id,title,path,ext,pos,temp);"""
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 lock = threading.Lock()
 SCANNING = False  # True enquanto a biblioteca está sendo lida (a tela inicial mostra "lendo...")
@@ -54,8 +59,9 @@ def nat(s):
 def sid(s):
     return hashlib.sha1(s.encode()).hexdigest()[:12]
 
-def rel(p):
-    return os.path.relpath(p, MUSIC)
+def rel(p, base=MUSIC, temp=0):
+    r = os.path.relpath(p, base)
+    return (EXTRA_PREFIX + r) if temp else r
 
 def db():
     c = sqlite3.connect(os.path.join(DATA, "radiox.db"))
@@ -65,7 +71,7 @@ def db():
 
 def ls(p):
     try:
-        return sorted((e for e in os.scandir(p) if not e.name.startswith(".")), key=lambda e: nat(e.name))
+        return sorted((e for e in os.scandir(p) if not e.name.startswith(".") and not e.is_symlink()), key=lambda e: nat(e.name))
     except OSError:
         return []
 
@@ -78,7 +84,8 @@ def audio(p):
     for root, dirs, files in os.walk(p):
         dirs[:] = sorted((d for d in dirs if not d.startswith(".")), key=nat)
         out += [os.path.join(root, f) for f in sorted(files, key=nat)
-                if not f.startswith(".") and os.path.splitext(f)[1].lower() in AUDIO]
+                if not f.startswith(".") and os.path.splitext(f)[1].lower() in AUDIO
+                and not os.path.islink(os.path.join(root, f))]
     return out
 
 def picture(path):
@@ -102,6 +109,26 @@ def picture(path):
     except Exception:
         pass
     return None
+
+def cover_picture(path):
+    data = picture(path)
+    if not data:
+        return None
+    if data.startswith(b"\xff\xd8\xff"):
+        return data, "jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return data, "png"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return data, "webp"
+    return None
+
+
+def private_cover_source(files, base, temp):
+    for path in files[:3]:
+        if cover_picture(path):
+            return EMBEDDED_PREFIX + rel(path, base, temp)
+    return None
+
 
 def stamp(path, newest):
     """Data do cache = agora, ou a do arquivo mais novo se ela estiver no futuro (relógio errado)."""
@@ -128,12 +155,10 @@ def embedded_cover(bid, files):
     if os.path.isfile(none) and os.path.getmtime(none) >= newest:
         return None
     for f in files:
-        b = picture(f)
-        if not b:
+        artwork = cover_picture(f)
+        if artwork is None:
             continue
-        e = "jpg" if b[:3] == b"\xff\xd8\xff" else "png" if b[:8] == b"\x89PNG\r\n\x1a\n" else "webp" if b[:4] == b"RIFF" and b[8:12] == b"WEBP" else None
-        if not e:
-            continue
+        b, e = artwork
         out = os.path.join(d, f"{bid}.{e}")
         with open(out, "wb") as fh:
             fh.write(b)
@@ -155,37 +180,60 @@ def rescan():
             SCANNING = False
 
 
+def _roots():
+    roots = [(MUSIC, 0)]
+    if MUSIC_EXTRA and os.path.isdir(MUSIC_EXTRA):
+        roots.append((MUSIC_EXTRA, 1))
+    return roots
+
+
 def _rescan():
     A, B, T = [], [], []
-    for i, a in enumerate(e for e in ls(MUSIC) if e.is_dir()):
-        ents = ls(a.path)
-        aimg = image(ents, ("artist", "cover", "folder", "front", "capa"))
-        groups = [(e.name, e.path, False, audio(e.path), image(ls(e.path), ("cover", "folder", "front", "capa", "album")))
-                  for e in ents if e.is_dir()]
-        loose = [e.path for e in ents if e.is_file() and os.path.splitext(e.name)[1].lower() in AUDIO]
-        if loose:
-            groups.append(("singles", a.path, True, loose, aimg))
-        aid, first, n = sid(rel(a.path)), None, 0
-        ap, allp = os.path.exists(os.path.join(a.path, ".privado")), True
-        for j, (name, path, single, files, cov) in enumerate(g for g in groups if g[3]):
-            bid = sid(rel(path) + ("#s" if single else ""))
-            cp = rel(os.path.join(path, cov)) if cov else (None if single else embedded_cover(bid, files))
-            bp = int(ap or (not single and os.path.exists(os.path.join(path, ".privado"))))
-            allp = allp and bp
-            first = first or (None if bp else cp)
-            B.append((bid, aid, name, cp, j, bp))
-            for k, f in enumerate(files):
-                stem, ext = os.path.splitext(os.path.basename(f))
-                T.append((sid(rel(f)), bid, NUM.sub("", stem) or stem, rel(f), ext.lower(), k))
-                n += 1
-        if n:
-            A.append((aid, a.name, rel(os.path.join(a.path, aimg)) if aimg else first, i, int(ap or allp)))
+    idx = 0
+    for base, temp in _roots():
+        for a in (e for e in ls(base) if e.is_dir()):
+            ents = ls(a.path)
+            aimg = image(ents, ("artist", "cover", "folder", "front", "capa"))
+            groups = [(e.name, e.path, False, audio(e.path), image(ls(e.path), ("cover", "folder", "front", "capa", "album")))
+                      for e in ents if e.is_dir()]
+            loose = [e.path for e in ents if e.is_file() and os.path.splitext(e.name)[1].lower() in AUDIO]
+            if loose:
+                groups.append(("singles", a.path, True, loose, aimg))
+            aid, n = sid(rel(a.path, base, temp)), 0
+            first_public, first_private = None, None
+            ap, allp = temp or os.path.exists(os.path.join(a.path, ".privado")), True
+            for j, (name, path, single, files, cov) in enumerate(g for g in groups if g[3]):
+                bid = sid(rel(path, base, temp) + ("#s" if single else ""))
+                bp = int(ap or (not single and os.path.exists(os.path.join(path, ".privado"))))
+                if cov:
+                    cp = rel(os.path.join(path, cov), base, temp)
+                elif bp:
+                    cp = private_cover_source(files, base, temp)
+                else:
+                    cp = None if single else embedded_cover(bid, files)
+                allp = allp and bp
+                if bp:
+                    first_private = first_private or cp
+                else:
+                    first_public = first_public or cp
+                B.append((bid, aid, name, cp, j, bp, temp))
+                for k, f in enumerate(files):
+                    stem, ext = os.path.splitext(os.path.basename(f))
+                    rf = rel(f, base, temp)
+                    T.append((sid(rf), bid, NUM.sub("", stem) or stem, rf, ext.lower(), k, temp))
+                    n += 1
+            if n:
+                private = int(ap or allp)
+                first = first_private if private else first_public
+                artist_cover = rel(os.path.join(a.path, aimg), base, temp) if aimg else first
+                A.append((aid, a.name, artist_cover, idx, private, temp))
+                idx += 1
     c = db()
     with c:
         c.executescript("BEGIN; DROP TABLE IF EXISTS artists; DROP TABLE IF EXISTS albums; DROP TABLE IF EXISTS tracks;" + SCHEMA)
-        c.executemany("INSERT OR REPLACE INTO artists VALUES(?,?,?,?,?)", A)
-        c.executemany("INSERT OR REPLACE INTO albums VALUES(?,?,?,?,?,?)", B)
-        c.executemany("INSERT OR REPLACE INTO tracks VALUES(?,?,?,?,?,?)", T)
+        c.executemany("INSERT OR REPLACE INTO artists VALUES(?,?,?,?,?,?)", A)
+        c.executemany("INSERT OR REPLACE INTO albums VALUES(?,?,?,?,?,?,?)", B)
+        c.executemany("INSERT OR REPLACE INTO tracks VALUES(?,?,?,?,?,?,?)", T)
     c.close()
     return {"artists": len(A), "albums": len(B), "tracks": len(T)}
 
@@ -196,7 +244,7 @@ def signature():
     """Impressão digital barata: só pastas (nome + data de modificação).
     Arquivo novo, removido, renomeado ou .privado mudam a data da pasta."""
     h = hashlib.sha1()
-    stack = [MUSIC]
+    stack = [base for base, _ in _roots()]
     while stack:
         p = stack.pop()
         try:
@@ -231,7 +279,7 @@ def boot(sig):
 
 
 TRACKS = """SELECT t.id,t.title,t.ext,t.album_id,al.name AS album,al.cover IS NOT NULL AS cov,
-ar.id AS artist_id,ar.name AS artist,al.priv AS priv FROM tracks t JOIN albums al ON al.id=t.album_id
+ar.id AS artist_id,ar.name AS artist,al.priv AS priv,t.temp AS temp FROM tracks t JOIN albums al ON al.id=t.album_id
 JOIN artists ar ON ar.id=al.artist_id """
 
 def rows(sql, *a):
@@ -244,18 +292,9 @@ def rows(sql, *a):
 class Pin(BaseModel):
     pin: str
 
-PIN_FILE = os.path.join(DATA, "pin.txt")
+PIN_DIR = Path(DATA)
 SESS_TTL = 12 * 3600
 SESS, FAILS = {}, []  # SESS: token -> (validade, impressão digital do PIN usado)
-
-def read_pin():
-    try:
-        return open(PIN_FILE).read().strip()
-    except OSError:
-        return ""
-
-def pin_tag(pin):
-    return hashlib.sha256(pin.encode()).hexdigest()[:16]
 
 def unlocked(r: Request):
     """Cofre aberto = cookie conhecido, dentro da validade e emitido para o PIN que vale agora.
@@ -267,7 +306,7 @@ def unlocked(r: Request):
     if s[0] < time.time():
         SESS.pop(tok, None)
         return False
-    return s[1] == pin_tag(read_pin())
+    return s[1] == pin.fingerprint(PIN_DIR)
 
 @app.get("/api/state")
 def state(request: Request):
@@ -279,16 +318,15 @@ def unlock(b: Pin, response: Response):
     FAILS[:] = [t for t in FAILS if now - t < 60]
     if len(FAILS) >= 5:
         raise HTTPException(429)
-    pin = read_pin()
-    if not pin:
+    if not pin.fingerprint(PIN_DIR):
         raise HTTPException(404)
-    if not hmac.compare_digest(b.pin.strip().encode(), pin.encode()):
+    if not pin.verify(PIN_DIR, b.pin.strip()):
         FAILS.append(now)
         raise HTTPException(403)
     for k in [k for k, v in SESS.items() if v[0] < now]:  # limpa sessões vencidas
         del SESS[k]
     tok = secrets.token_urlsafe(24)
-    SESS[tok] = (now + SESS_TTL, pin_tag(pin))
+    SESS[tok] = (now + SESS_TTL, pin.fingerprint(PIN_DIR))
     response.set_cookie("rx_s", tok, httponly=True, samesite="lax", max_age=SESS_TTL)
     return {}
 
@@ -301,22 +339,22 @@ def relock(request: Request, response: Response):
 @app.get("/api/artists")
 def artists(request: Request):
     v = unlocked(request)
-    return rows("SELECT id,name,priv,cover IS NOT NULL AS cov,(SELECT COUNT(*) FROM albums WHERE artist_id=artists.id"
+    return rows("SELECT id,name,priv,temp,cover IS NOT NULL AS cov,(SELECT COUNT(*) FROM albums WHERE artist_id=artists.id"
                 + ("" if v else " AND priv=0") + ") AS albums FROM artists " + ("" if v else "WHERE priv=0 ") + "ORDER BY sort")
 
 @app.get("/api/artists/{id}")
 def artist(id: str, request: Request):
     v = unlocked(request)
-    a = rows("SELECT id,name,priv FROM artists WHERE id=?", id)
+    a = rows("SELECT id,name,priv,temp FROM artists WHERE id=?", id)
     if not a or (a[0]["priv"] and not v):
         raise HTTPException(404)
-    a[0]["albums"] = rows("SELECT id,name,priv,cover IS NOT NULL AS cov,(SELECT COUNT(*) FROM tracks WHERE album_id=albums.id) AS tracks FROM albums WHERE artist_id=?"
+    a[0]["albums"] = rows("SELECT id,name,priv,temp,cover IS NOT NULL AS cov,(SELECT COUNT(*) FROM tracks WHERE album_id=albums.id) AS tracks FROM albums WHERE artist_id=?"
                           + ("" if v else " AND priv=0") + " ORDER BY pos", id)
     return a[0]
 
 @app.get("/api/albums/{id}")
 def album(id: str, request: Request):
-    a = rows("SELECT al.id,al.name,al.priv,al.cover IS NOT NULL AS cov,ar.id AS artist_id,ar.name AS artist FROM albums al JOIN artists ar ON ar.id=al.artist_id WHERE al.id=?", id)
+    a = rows("SELECT al.id,al.name,al.priv,al.temp,al.cover IS NOT NULL AS cov,ar.id AS artist_id,ar.name AS artist FROM albums al JOIN artists ar ON ar.id=al.artist_id WHERE al.id=?", id)
     if not a or (a[0]["priv"] and not unlocked(request)):
         raise HTTPException(404)
     a[0]["tracks"] = rows(TRACKS + "WHERE t.album_id=? ORDER BY t.pos", id)
@@ -326,8 +364,8 @@ def album(id: str, request: Request):
 def search(request: Request, q: str = ""):
     k = "%" + fold(q).replace("%", "").replace("_", "") + "%"
     f = "" if unlocked(request) else " AND {}.priv=0"
-    return {"artists": rows("SELECT id,name,cover IS NOT NULL AS cov,0 AS albums FROM artists WHERE fold(name) LIKE ?" + f.format("artists") + " ORDER BY sort LIMIT 30", k),
-            "albums": rows("SELECT id,name,cover IS NOT NULL AS cov,0 AS tracks FROM albums WHERE fold(name) LIKE ?" + f.format("albums") + " LIMIT 30", k),
+    return {"artists": rows("SELECT id,name,temp,cover IS NOT NULL AS cov,0 AS albums FROM artists WHERE fold(name) LIKE ?" + f.format("artists") + " ORDER BY sort LIMIT 30", k),
+            "albums": rows("SELECT id,name,temp,cover IS NOT NULL AS cov,0 AS tracks FROM albums WHERE fold(name) LIKE ?" + f.format("albums") + " LIMIT 30", k),
             "tracks": rows(TRACKS + "WHERE fold(t.title) LIKE ?" + f.format("al") + " ORDER BY ar.sort,al.pos,t.pos LIMIT 60", k)}
 
 @app.post("/api/rescan")
@@ -335,8 +373,14 @@ def rescan_api():
     return rescan()
 
 def safe(p):
-    full = os.path.abspath(os.path.join(MUSIC, p))
-    if not full.startswith(os.path.abspath(MUSIC) + os.sep) or not os.path.isfile(full):
+    if p.startswith(EXTRA_PREFIX):
+        base, sub = MUSIC_EXTRA, p[len(EXTRA_PREFIX):]
+    else:
+        base, sub = MUSIC, p
+    full = os.path.abspath(os.path.join(base, sub))
+    resolved = os.path.realpath(full)
+    real_base = os.path.realpath(base)
+    if not resolved.startswith(real_base + os.sep) or resolved != full or not os.path.isfile(full):
         raise HTTPException(404)
     return full
 
@@ -347,10 +391,21 @@ def cover(kind: str, id: str, request: Request):
     if not r or not r[0]["cover"] or (r[0]["priv"] and not unlocked(request)):
         raise HTTPException(404)
     c = r[0]["cover"]
-    p = os.path.join(DATA, "covers", os.path.basename(c[1:])) if c.startswith("@") else safe(c)
+    if c.startswith(EMBEDDED_PREFIX):
+        artwork = cover_picture(safe(c.removeprefix(EMBEDDED_PREFIX)))
+        if artwork is None:
+            raise HTTPException(404)
+        data, ext = artwork
+        return Response(data, media_type=f"image/{'jpeg' if ext == 'jpg' else ext}",
+                        headers={"Cache-Control": "no-store"})
+    if c.startswith("@") and "/" not in c:
+        p = os.path.join(DATA, "covers", c[1:])
+    else:
+        p = safe(c)
     if not os.path.isfile(p):
         raise HTTPException(404)
-    return FileResponse(p, headers={"Cache-Control": "private, max-age=3600"})
+    cache_control = "no-store" if r[0]["priv"] else "private, max-age=3600"
+    return FileResponse(p, headers={"Cache-Control": cache_control})
 
 @app.get("/api/stream/{id}")
 def stream(id: str, request: Request):
@@ -427,7 +482,9 @@ def pl_rm(id: int, tid: str):
 @app.middleware("http")
 async def no_cache(request: Request, call_next):
     r = await call_next(request)
-    if request.url.path in ("/sw.js", "/manifest.webmanifest"):
+    if request.cookies.get("rx_s") or request.url.path in ("/api/unlock", "/api/lock"):
+        r.headers["Cache-Control"] = "no-store"
+    elif request.url.path in ("/sw.js", "/manifest.webmanifest"):
         r.headers["Cache-Control"] = "no-cache"
     return r
 

@@ -11,8 +11,8 @@ services:
     security_opt:
       - label=disable
     ports:
-      # LAB_BIND=127.0.0.1 -> só este computador (padrão, mais seguro)
-      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT:-8080}:80"
+      # Acesso direto no próprio computador.
+      - "127.0.0.1:${LAB_PORT:-8080}:80"
       # Endereço da VPN (LAB_VPN_BIND=10.8.0.1 no .env). Sem VPN, este fica num
       # endereço interno do computador (127.0.0.2) e não expõe nada.
       - "${LAB_VPN_BIND:-127.0.0.2}:${LAB_VPN_PORT:-8080}:80"

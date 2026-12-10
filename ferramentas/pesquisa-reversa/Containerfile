@@ -1,33 +1,13 @@
 FROM docker.io/library/python:3.12-slim
 
-# Para travar o cloudflared numa versão conferida (recomendado):
-#   podman build --build-arg CLOUDFLARED_VERSION=<tag> --build-arg CLOUDFLARED_SHA256=<sha256 do binário> ...
-# O sha256 aparece na página da versão em github.com/cloudflare/cloudflared/releases.
-ARG CLOUDFLARED_VERSION=latest
-ARG CLOUDFLARED_SHA256=""
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
-    && arch="$(dpkg --print-architecture)" \
-    && case "$arch" in \
-         amd64) cf_asset="cloudflared-linux-amd64" ;; \
-         arm64) cf_asset="cloudflared-linux-arm64" ;; \
-         armhf) cf_asset="cloudflared-linux-arm" ;; \
-         *) echo "Arquitetura não suportada: $arch" >&2; exit 1 ;; \
-       esac \
-    && if [ "$CLOUDFLARED_VERSION" = "latest" ]; then base="https://github.com/cloudflare/cloudflared/releases/latest/download"; \
-       else base="https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}"; fi \
-    && curl -fsSL "${base}/${cf_asset}" -o /usr/local/bin/cloudflared \
-    && if [ -n "$CLOUDFLARED_SHA256" ]; then echo "${CLOUDFLARED_SHA256}  /usr/local/bin/cloudflared" | sha256sum -c -; fi \
-    && chmod +x /usr/local/bin/cloudflared \
-    && apt-get purge -y --auto-remove curl \
-    && rm -rf /var/lib/apt/lists/*
+# O próprio servidor fixa a versão e confere o SHA-256 de cada arquitetura.
+WORKDIR /srv
+COPY server.py ./server.py
+RUN python3 -c "from pathlib import Path; from server import ensure_cloudflared; ensure_cloudflared(Path('/usr/local/bin'))"
 
 # Pillow: tira EXIF/GPS da imagem antes de ela ir para a internet.
 RUN pip install --no-cache-dir "pillow>=10.4,<14"
 
-WORKDIR /srv
-COPY server.py ./server.py
 COPY static ./static
 
 ENV HOST=0.0.0.0 \

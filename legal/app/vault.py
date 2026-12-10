@@ -5,7 +5,7 @@ de verdade: os arquivos continuam sem criptografia na pasta de livros.
 
 O PIN só pode ser definido por quem tem acesso ao terminal do PC (`./livrex.sh pin`),
 assim ninguém na rede consegue criar um PIN próprio e abrir o cofre.
-Guarda em /data/vault.json: hash do PIN (scrypt) e uma chave que assina as sessões.
+Guarda em /data/vault.json o hash do PIN (scrypt) e um identificador de configuração.
 Trocar ou remover o PIN invalida todas as sessões abertas.
 """
 import hashlib
@@ -25,6 +25,7 @@ PIN_MIN, PIN_MAX = 4, 12
 _lock = threading.Lock()
 _fails = 0
 _blocked_until = 0.0
+_sessions: dict[str, tuple[float, str]] = {}
 
 
 def _load():
@@ -90,24 +91,26 @@ def attempt(pin: str):
 
 
 def make_token() -> str:
-    cfg = _load()
-    expires = str(int(time.time()) + SESSION_SECONDS)
-    sig = hmac.new(bytes.fromhex(cfg["key"]), expires.encode(), hashlib.sha256).hexdigest()
-    return f"{expires}.{sig}"
+    key = _load()["key"]
+    with _lock:
+        now = time.monotonic()
+        for token in [token for token, (expiry, _) in _sessions.items() if expiry <= now]:
+            del _sessions[token]
+        token = secrets.token_urlsafe(24)
+        _sessions[token] = (now + SESSION_SECONDS, key)
+        return token
 
 
-def valid_token(token) -> bool:
+def valid_token(token: str | None) -> bool:
     cfg = _load()
-    if not cfg or not token:
-        return False
-    try:
-        expires, sig = token.split(".")
-        if int(expires) < time.time():
-            return False
-    except ValueError:
-        return False
-    expected = hmac.new(bytes.fromhex(cfg["key"]), expires.encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(sig, expected)
+    with _lock:
+        session = _sessions.get(token)
+        return bool(cfg and session and session[0] > time.monotonic() and session[1] == cfg["key"])
+
+
+def revoke(token: str | None) -> None:
+    with _lock:
+        _sessions.pop(token, None)
 
 
 # Uso pelo terminal (chamado por ./livrex.sh): python -m app.vault set|remove|status

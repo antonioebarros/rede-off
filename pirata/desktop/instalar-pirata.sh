@@ -24,7 +24,57 @@ instalar_atalho() {
   mkdir -p "$(dirname "$BIN")" "$(dirname "$DESKTOP")" "$ICON_DIR"
   cat > "$BIN" <<EOF
 #!/usr/bin/env bash
-exec "$VENV/bin/python" "$AQUI/app.py" "\$@"
+APP="$AQUI/app.py"
+if [[ -f "\$APP" ]]; then
+  exec "$VENV/bin/python" "\$APP" "\$@"
+fi
+exec "$VENV/bin/python" - "\$@" <<'PY'
+import json, os, sys
+from pathlib import Path
+
+rel = Path("pirata") / "desktop" / "app.py"
+cands = []
+try:
+    cfg = json.loads((Path.home() / ".config" / "internet-off" / "config.json").read_text(encoding="utf-8"))
+    lab = Path(cfg.get("pasta_lab", ""))
+    if lab:
+        cands.append(lab.parent / rel)
+except Exception:
+    pass
+
+mounts = []
+try:
+    for line in Path("/proc/mounts").read_text(encoding="utf-8", errors="replace").splitlines():
+        p = line.split()
+        if len(p) >= 2 and p[1] != "/" and not p[1].startswith(("/proc", "/sys", "/dev", "/snap", "/boot", "/run/user", "/var")):
+            mounts.append(Path(p[1].replace("\\\\040", " ")))
+except OSError:
+    pass
+for base in (Path("/media"), Path("/run/media"), Path("/mnt")):
+    if base.is_dir():
+        for f in base.iterdir():
+            if f.is_dir():
+                mounts.append(f)
+                if base.name in ("media", "run"):
+                    try:
+                        mounts.extend(n for n in f.iterdir() if n.is_dir())
+                    except OSError:
+                        pass
+mounts.append(Path.home())
+
+for m in mounts:
+    for sub in (Path("rede-off") / rel, Path("desenvolvimento") / "rede-off" / rel, rel):
+        cands.append(m / sub)
+
+for c in cands:
+    if c.is_file():
+        os.execv(sys.executable, [sys.executable, str(c), *sys.argv[1:]])
+
+from PySide6.QtWidgets import QApplication, QMessageBox
+app = QApplication(sys.argv)
+QMessageBox.warning(None, "Rádio Pirata", "Não encontrei a pasta do Rádio Pirata no HD.\nSe o seu HD é criptografado, abra-o primeiro e tente novamente.")
+sys.exit(1)
+PY
 EOF
   chmod +x "$BIN"
 

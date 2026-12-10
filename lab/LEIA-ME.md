@@ -48,11 +48,10 @@ sudo apt install podman podman-compose wireguard-tools
   Confira com: `podman info --format '{{.Host.NetworkBackend}}'` (deve mostrar `netavark`).
 - **SELinux:** não existe no Debian (ele usa AppArmor). A linha `security_opt: label=disable` do `compose.yaml`
   fica sem efeito e pode continuar lá.
-- **Firewall (ufw):** o `./lab vpn apply` libera a porta UDP do WireGuard e **só o tráfego que chega pela
-  interface da VPN** (`ufw allow ... in on wglab`). Nada do `lab` fica aberto para o resto da sua rede. O `ufw`
-  só deixa ler as regras com senha, então o diagnóstico confere por uma marca (`.ufw-aplicado`) que o
-  `vpn apply` deixa: aparece como "O firewall (ufw) ainda não foi liberado" até você rodar o `vpn apply`
-  (ou o botão Corrigir). O `firewalld` também é suportado. Com **nftables/iptables escritos à mão**, libere você mesmo:
+- **Firewall:** o `./lab vpn apply` libera a porta UDP do WireGuard na interface de entrada e restringe
+  DNS e a porta do portal à interface `wglab`. No firewalld, essas portas ficam na zona `lab-wireguard`.
+  Em instalações antigas, revise e retire as regras amplas anteriores de DNS/HTTP da zona padrão
+  ou a antiga regra UFW que liberava toda a interface `wglab`, caso ainda existam. Com **nftables/iptables escritos à mão**, libere você mesmo:
   a porta UDP da VPN (veja com `./lab vpn list`) e o tráfego que entra pela interface `wglab`.
 - **sudo:** se, na instalação do Debian, você definiu senha para o `root`, o `sudo` não vem instalado. Como root:
   `apt install sudo && usermod -aG sudo SEU_USUARIO` (e entre de novo na sessão). A janela não depende dele: usa o `pkexec`.
@@ -61,7 +60,7 @@ sudo apt install podman podman-compose wireguard-tools
 - **A janela (Qt):** `sudo apt install python3-venv libxcb-cursor0 libxkbcommon-x11-0 libegl1 libgl1`
   (sem a `libxcb-cursor0` ela não abre em X11). O `instalar-gui.sh` avisa o que estiver faltando.
 - **Pasta do HD:** o Debian monta discos em `/media/USUARIO/...` (o Bazzite usa `/run/media/...`). O `lab` não se
-  importa, mas a janela guarda o caminho: se ele mudar, rode `bash instalar-gui.sh` de novo.
+  importa, e a janela procura automaticamente nos discos montados caso o caminho mude (ou deixa você escolher a pasta).
 - **Podman sem root:** instale sem `--no-install-recommends`, para vir o `uidmap` e o resto que ele usa.
 
 ## A janela gráfica (opcional)
@@ -191,7 +190,7 @@ cd lab
 ./lab instalar   # assistente: deixa tudo no ar, do zero ou depois de formatar
 ./lab doctor     # confere cada peça e diz como consertar (--json para programas)
 ./lab consertar  # conserta sozinho o que o doctor sabe consertar (ou: ./lab consertar ID)
-./lab backup     # guarda as chaves da VPN em lab/backup/ (--listar mostra os backups)
+./lab backup     # cria um .gpg em lab/backup/ usando GnuPG e pinentry
 ./lab restore    # traz as chaves de volta (--forcar para trocar as atuais)
 ./lab status --json   # o estado de tudo em formato para programas
 ./lab versao
@@ -202,6 +201,46 @@ Se o `./lab` der "Permissão negada" depois de baixar uma versão nova: `chmod +
 Não use `sudo` com o `./lab up` (o Podman roda sem root). Os comandos que precisam de root
 (`vpn apply`, `vpn on`, `vpn off`) pedem a senha sozinhos: com `sudo` no terminal, ou com a janela de
 senha do sistema (`pkexec`) quando não há terminal.
+
+## Backups dos apps
+
+Na janela **Backup**, o menu **Dados dos apps** guarda playlists da Rádio Pirata ou progresso do Tubee.
+O arquivo criptografado fica em `lab/backup/`. O serviço correspondente precisa estar ligado.
+O GnuPG pede a frase secreta em uma janela própria.
+
+```bash
+./lab backup --dados pirata
+./lab backup --dados tubee
+./lab restore --dados ARQUIVO.gpg            # testa em um banco temporário
+./lab restore --dados ARQUIVO.gpg --forcar   # substitui os dados correspondentes no app
+```
+
+O backup do Pirata guarda nomes, ordem e vínculo das faixas com as playlists. O do Tubee guarda
+posição, duração e data do progresso. A mídia continua no armazenamento original. Para recuperar
+os vínculos, monte as bibliotecas nos mesmos caminhos relativos e deixe os apps reindexarem.
+
+## APKs assinados do Pirata e do Tubee
+
+Com o JDK, o SDK Android e o Build Tools configurados, rode os comandos para cada app:
+
+```bash
+./lab android chave pirata                  # só na primeira vez
+./lab android backup pirata                 # cópia criptografada da chave e da senha do keystore
+./lab android build pirata                  # gera dist/android/pirata.apk na raiz do projeto
+./lab android restaurar ARQUIVO.gpg          # recupera a mesma chave em outro computador
+```
+
+Troque `pirata` por `tubee` para o Tubee. Por padrão, as chaves ficam em `~/.local/share/rede-off/android/`,
+protegidas por permissões da conta. Guarde a cópia criptografada e sua frase secreta em locais separados.
+Use a mesma chave nos próximos builds e incremente o `versionCode` antes de distribuir uma nova versão.
+Se o app instalado usar uma assinatura de depuração diferente, o Android recusa a primeira atualização
+direta. Anote o endereço do servidor e eventuais preferências locais antes de migrar.
+
+## Testes locais
+
+Na raiz do repositório, rode `python3 -m unittest discover -s lab/tests`. Com as imagens locais dos
+serviços já construídas, `lab/tests/test_cofres.sh` testa as APIs do Pirata e do Tubee em contêineres
+temporários sem rede externa, usando somente músicas, vídeos e imagens sintéticos.
 
 ## Adicionar um serviço novo
 
@@ -372,9 +411,8 @@ ativo, as regras de firewall, as imagens dos containers, o Homebrew, **o ambient
 (`~/.local/share/internet-off`) e as preferências dela**.
 
 **Antes de formatar** (ou sempre que mexer na VPN), faça um backup: aba **Backup** → "Fazer backup agora", ou
-`./lab backup`. Ele guarda as chaves em `lab/backup/`, dentro do HD criptografado. O arquivo contém
-chaves privadas: não copie para lugares sem criptografia. O Diagnóstico (e o `./lab doctor`) avisa
-quando o backup está velho ou não existe.
+`./lab backup`. O GnuPG pede uma frase secreta e grava o arquivo criptografado em `lab/backup/`.
+Guarde a frase em local seguro para a restauração. O Diagnóstico avisa se o backup está velho ou ausente.
 
 **Depois de formatar:**
 
@@ -434,11 +472,27 @@ quando o diagnóstico não bastar.
 
 ## Atualizar e voltar atrás
 
-**Atualizar:** descompacte a versão nova por cima da pasta `lab` (ela troca o `lab`, o `LEIA-ME.md` e a
-pasta `gui/`; não mexe no `.env`, nos `lab.json`, no `backup/` nem nas chaves). Depois: `chmod +x lab`.
-Se a janela já estava instalada, **não precisa reinstalar** (o código dela mora em `lab/gui/`);
-só feche e abra o app. Rode `./lab versao` para conferir.
+**Atualizar:** atualize a cópia completa da Rede Off para incluir os módulos do lab, as configurações
+de rede e os Containerfiles. Preserve os arquivos `.env`, backups e dados locais. Rode `./lab versao`
+para conferir. Para receber as mudanças do lançador instalado, rode `bash gui/instalar-gui.sh`.
 
 **Voltar atrás:** ao mexer em arquivos, a cópia de segurança fica ao lado (`compose.yaml.bak`, etc.).
 Para desfazer a VPN: `./lab vpn off`, `sudo systemctl disable wg-quick@wglab`,
 tire as linhas `LAB_VPN_*` do `.env` e rode `./lab down && ./lab up`.
+
+### Atualizar uma instalação existente
+
+- Rode `./lab up --build` para reconstruir os serviços. Salvos e Downloads passam a usar uma rede
+  interna e um proxy de saída próprio. As portas diretas desses serviços e do Teletransporte ficam
+  em loopback. Pelo celular, use o gateway do WireGuard. Mantenha na VPN apenas aparelhos aos quais
+  você quer conceder acesso a arquivos e recortes.
+- Rode `./lab vpn apply` para aplicar a política nova do firewall. Essa operação pede a senha
+  de administrador. Confira também as regras legadas indicadas na seção de firewall.
+- Instale GnuPG e um pinentry compatível com seu terminal ou ambiente gráfico. Faça e verifique
+  um novo backup antes de remover os backups JSON antigos.
+- Para atualizar o lançador já instalado, rode `bash gui/instalar-gui.sh`. A janela volta sozinha
+  quando o caminho e o volume conhecidos reaparecem. Se o HD montar em outro endereço, ou se o
+  volume no caminho antigo mudar, selecione e confirme a origem pela janela.
+- Os builds Android usam JDK 17, Android SDK 35, AGP 8.13.2, Kotlin 2.3.0 e Gradle 8.14.8.
+  Configure o SDK pelo Android Studio ou em `local.properties`. Para acesso HTTP no celular,
+  use os endereços `.lab` ou `10.8.0.1` pela VPN.

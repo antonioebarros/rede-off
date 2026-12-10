@@ -413,6 +413,14 @@ start_service() {
   fi
 
   ensure_network
+  local extra
+  extra=$(env_get TUBEE_VIDEOS_EXTRA "")
+  if [ -n "$extra" ] && [ -d "$extra" ]; then
+    export TUBEE_VIDEOS_EXTRA_MOUNT="$extra"
+  else
+    mkdir -p "$PWD/.vazio"
+    export TUBEE_VIDEOS_EXTRA_MOUNT="$PWD/.vazio"
+  fi
   run_logged "Iniciando o Tubee" "${COMPOSE[@]}" up -d "${build[@]}" || return 1
 
   printf 'Esperando o Tubee responder ... '
@@ -593,6 +601,14 @@ cmd_atualizar() {
   mkdir -p data
   say "${D}Remontando o Tubee com o código atual. Pode levar alguns minutos.${R}"
   ensure_network
+  local extra
+  extra=$(env_get TUBEE_VIDEOS_EXTRA "")
+  if [ -n "$extra" ] && [ -d "$extra" ]; then
+    export TUBEE_VIDEOS_EXTRA_MOUNT="$extra"
+  else
+    mkdir -p "$PWD/.vazio"
+    export TUBEE_VIDEOS_EXTRA_MOUNT="$PWD/.vazio"
+  fi
   if [ -n "$(container_state)" ]; then
     run_logged "Substituindo container antigo" "$ENGINE" rm -f "$CONTAINER" || exit 1
   fi

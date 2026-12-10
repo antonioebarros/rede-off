@@ -83,11 +83,22 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val api = TubeeApi(this)
-        val imageLoader = ImageLoader.Builder(this)
+        val publicImages = ImageLoader.Builder(this)
+            .okHttpClient(TubeeHttp.publicImageClient)
+            .build()
+        val vaultImages = ImageLoader.Builder(this)
             .okHttpClient(TubeeHttp.client)
+            .memoryCache(null)
+            .diskCache(null)
             .build()
 
         setContent {
+            DisposableEffect(Unit) {
+                onDispose {
+                    publicImages.shutdown()
+                    vaultImages.shutdown()
+                }
+            }
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = Gold,
@@ -97,14 +108,14 @@ class MainActivity : ComponentActivity() {
                     onSurface = TextMain,
                 )
             ) {
-                TubeeApp(api = api, imageLoader = imageLoader)
+                TubeeApp(api, publicImages, vaultImages)
             }
         }
     }
 }
 
 @Composable
-private fun TubeeApp(api: TubeeApi, imageLoader: ImageLoader) {
+private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: ImageLoader) {
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
@@ -126,6 +137,7 @@ private fun TubeeApp(api: TubeeApi, imageLoader: ImageLoader) {
 
     var vaultConfigured by remember { mutableStateOf(false) }
     var vaultOpen by remember { mutableStateOf(false) }
+    val imageLoader = if (vaultOpen) vaultImages else publicImages
     var showVaultDialog by remember { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
@@ -493,6 +505,7 @@ private fun TubeeApp(api: TubeeApi, imageLoader: ImageLoader) {
 
     if (showServerDialog) {
         var urlText by remember { mutableStateOf(api.baseUrl) }
+        var invalidUrl by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showServerDialog = false },
             containerColor = CardBg,
@@ -500,7 +513,14 @@ private fun TubeeApp(api: TubeeApi, imageLoader: ImageLoader) {
             text = {
                 OutlinedTextField(
                     value = urlText,
-                    onValueChange = { urlText = it },
+                    onValueChange = {
+                        urlText = it
+                        invalidUrl = false
+                    },
+                    isError = invalidUrl,
+                    supportingText = if (invalidUrl) {
+                        { Text("Use o endereço da VPN ou um endereço HTTPS sem caminho.") }
+                    } else null,
                     label = { Text("Endereço (ex: http://tubee.lab)") },
                     singleLine = true,
                 )
@@ -508,9 +528,12 @@ private fun TubeeApp(api: TubeeApi, imageLoader: ImageLoader) {
             confirmButton = {
                 Button(
                     onClick = {
-                        api.baseUrl = urlText
-                        showServerDialog = false
-                        loadHome()
+                        if (api.setServer(urlText)) {
+                            showServerDialog = false
+                            loadHome()
+                        } else {
+                            invalidUrl = true
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = GoldInk),
                 ) { Text("Salvar", fontWeight = FontWeight.Bold) }

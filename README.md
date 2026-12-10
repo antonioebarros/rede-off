@@ -1,8 +1,8 @@
 # Rede Off ⚡
 
-Um ecossistema pessoal, modular e **100% offline**, focado em **privacidade e simplicidade**.
+Um ecossistema pessoal e modular, com serviços **locais por padrão**, focado em **privacidade e simplicidade**.
 
-Projetado para rodar localmente no computador e ser acessado pelo celular através de um túnel criptografado privado com **WireGuard**, sem dependência de internet, nuvem ou servidores de terceiros.
+Projetado para rodar no computador e ser acessado pelo celular por um túnel privado **WireGuard**. As funções de consulta e download externos usam internet sob demanda.
 
 ---
 
@@ -18,7 +18,6 @@ Projetado para rodar localmente no computador e ser acessado pelo celular atrav�
 | **Downloads ⬇** | Downloader local de mídias (yt-dlp) | `http://downloads.localhost:8080/` | `http://downloads.lab/` |
 | **Ferramentas ✦** | Editor de histórias estilo Word, clima offline e lista de tarefas | `http://ferramentas.localhost:8080/` | `http://ferramentas.lab/` |
 | **Salvos ★** | Páginas da web guardadas para leitura offline sem distrações | `http://salvos.localhost:8080/` | `http://salvos.lab/` |
-| **Guanaco 💬** | IA local e conversas offline com motor Ollama embutido | `http://guanaco.localhost:8080/` | `http://guanaco.lab/` |
 | **wiki_ 📖** | Wikipédia lusófona completa offline via Kiwix (com imagens) | `http://wiki.localhost:8080/` | `http://wiki.lab/` |
 
 ---
@@ -65,6 +64,6 @@ Se você formatar o computador, a reconstrução é simples e rápida:
 ---
 
 ## 🔒 Privacidade e Segurança
-* **Zero Telemetria:** Nenhum dado sai da sua rede local.
-* **Firewall Fechado:** Os serviços escutam apenas em `127.0.0.1` e no endereço interno da VPN (`10.8.0.1`).
-* **Blindagem de Segredos:** Arquivos `.env`, chaves criptográficas da VPN e dados pessoais nunca são enviados para este repositório.
+* **Acesso à internet sob demanda:** Salvos busca os endereços que você importa, Downloads acessa as fontes que você escolhe e Pesquisa Reversa pode publicar temporariamente imagens que você confirmar. Serviços de mídia e leitura funcionam localmente depois de instalados.
+* **Acesso local e pela VPN:** O gateway usa loopback e, quando configurado, o endereço do WireGuard. Os aparelhos autorizados na VPN compartilham o acesso aos serviços.
+* **Dados locais:** Mantenha a mídia sensível e seus derivados em volumes criptografados. O Git ignora arquivos de ambiente, chaves e backups locais.

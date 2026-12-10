@@ -512,7 +512,7 @@
           return;
         }
         if (st.tunnel_status === "idle") {
-          label.textContent = "Túnel desligado — liga ao enviar uma imagem (ela fica pública por alguns minutos)";
+          label.textContent = "Túnel desligado. A publicação temporária pede confirmação.";
           return;
         }
         if (st.tunnel_status === "starting") {
@@ -609,7 +609,7 @@
       }
 
       resultSection.classList.remove("hidden");
-      enginesSection.classList.remove("hidden");
+      enginesSection.classList.toggle("hidden", currentEngines.length === 0);
     }
 
     async function uploadFile(file) {
@@ -618,8 +618,15 @@
       formData.append("file", file);
 
       try {
+        const status = await fetch("api/status", { cache: "no-store" });
+        if (!status.ok) throw new Error("status");
+        const { publication_enabled: publish } = await status.json();
+        if (publish && !window.confirm(
+          "Publicar esta imagem temporariamente na internet? Os buscadores poderão guardar uma cópia."
+        )) return;
         const response = await fetch("api/upload", {
           method: "POST",
+          headers: publish ? { "X-Publish-Image": "yes" } : {},
           body: formData,
         });
         const data = await response.json();

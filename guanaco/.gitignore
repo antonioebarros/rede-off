@@ -1,6 +1,0 @@
-.env
-data/
-uploads/
-*.db
-*.db-journal
-__pycache__/

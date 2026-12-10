@@ -1,142 +1,98 @@
-"""Cofre "anti-curioso": mostra as pastas marcadas com .oculto depois de digitar um PIN.
+"""PIN local e sessões revogáveis para as bibliotecas privadas."""
 
-- O PIN vem da variável TUBEE_PIN ou de  <data>/pin.txt  (uma linha). Se não houver
-  nenhum dos dois, a tela do cofre pede para criar um (e grava em pin.txt).
-  Sem PIN, as pastas ocultas simplesmente nunca aparecem.
-- Ao acertar, o navegador recebe um cookie assinado (HMAC) que expira sozinho.
-- Trocar ou apagar o PIN invalida todos os cookies já emitidos.
-- Depois de 5 erros seguidos, o PIN fica bloqueado por 1 minuto.
-
-Não é segurança forte (o Tubee roda em HTTP, sem login). Serve para esconder de curiosos.
-"""
 import hashlib
 import hmac
 import os
 import secrets
+import tempfile
 import threading
 import time
 
 from . import config
 
 COOKIE = "tubee_vault"
+MIN_PIN = 6
 MAX_FAILS = 5
-COOLDOWN = 60  # segundos
-MIN_PIN = 6  # tamanho mínimo ao criar um PIN pela tela (PINs já existentes continuam valendo)
-FILE_TTL = 6 * 3600  # validade do link de "Reproduzir no app" (segundos)
+COOLDOWN = 60
+FILE_TTL = 30 * 60
 
 _lock = threading.Lock()
 _fails = 0
 _blocked_until = 0.0
-_secret: bytes | None = None
+_sessions: dict[str, float] = {}
+_links: dict[str, tuple[str, str, float]] = {}
 
 
-def _pin() -> str:
-    if config.PIN:
-        return config.PIN
+def _digest(pin: str, salt: bytes) -> bytes:
+    return hashlib.scrypt(pin.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+
+
+def _pin_file():
+    return config.DATA_DIR / "pin.hash"
+
+
+def _legacy_pin() -> str:
     try:
-        text = (config.DATA_DIR / "pin.txt").read_text(encoding="utf-8")
-    except OSError:
+        return (config.DATA_DIR / "pin.txt").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
         return ""
-    for line in text.splitlines():
-        if line.strip():
-            return line.strip()
-    return ""
 
 
 def configured() -> bool:
-    return bool(_pin())
+    return bool(config.PIN or _pin_file().exists() or _legacy_pin())
+
+
+def _write_pin(pin: str) -> None:
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    salt = secrets.token_bytes(16)
+    serialized = f"{salt.hex()}:{_digest(pin, salt).hex()}\n"
+    with tempfile.NamedTemporaryFile(mode="w", dir=config.DATA_DIR, delete=False) as file:
+        temporary = file.name
+        try:
+            file.write(serialized)
+            file.flush()
+            os.fsync(file.fileno())
+            os.replace(temporary, _pin_file())
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+    (config.DATA_DIR / "pin.txt").unlink(missing_ok=True)
 
 
 def set_pin(pin: str) -> bool:
-    """Cria o PIN em <data>/pin.txt. Só funciona enquanto ainda não existe PIN (variável ou arquivo)."""
     with _lock:
-        if _pin():
+        if configured():
             return False
-        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        fd = os.open(config.DATA_DIR / "pin.txt", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(pin + "\n")
+        _write_pin(pin)
         return True
 
 
-def _secret_key() -> bytes:
-    """Chave de assinatura dos cookies; criada na primeira vez em <data>/secret.key."""
-    global _secret
-    with _lock:
-        if _secret is None:
-            path = config.DATA_DIR / "secret.key"
-            try:
-                key = path.read_bytes()
-            except OSError:
-                key = b""
-            if len(key) < 32:
-                key = secrets.token_bytes(32)
-                config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "wb") as f:
-                    f.write(key)
-            _secret = key
-        return _secret
-
-
-def _sign(expires: int, pin: str) -> str:
-    fingerprint = hashlib.sha256(pin.encode()).hexdigest()
-    message = f"vault|{expires}|{fingerprint}".encode()
-    return hmac.new(_secret_key(), message, hashlib.sha256).hexdigest()
-
-
-def make_token(now: float | None = None) -> str:
-    expires = int((now if now is not None else time.time()) + config.VAULT_TTL)
-    return f"{expires}.{_sign(expires, _pin())}"
-
-
-def verify_token(token: str | None, now: float | None = None) -> bool:
-    pin = _pin()
-    if not pin or not token:
+def _verify(pin: str) -> bool:
+    if config.PIN:
+        return hmac.compare_digest(pin.encode(), config.PIN.encode())
+    try:
+        salt, expected = _pin_file().read_text(encoding="utf-8").strip().split(":")
+    except FileNotFoundError:
+        legacy = _legacy_pin()
+        if legacy and hmac.compare_digest(pin.encode(), legacy.encode()):
+            _write_pin(pin)
+            return True
         return False
-    expires_text, _, signature = token.partition(".")
-    if not expires_text.isdigit():
+    except (OSError, ValueError):
         return False
-    expires = int(expires_text)
-    if expires < (now if now is not None else time.time()):
+    try:
+        return hmac.compare_digest(_digest(pin, bytes.fromhex(salt)), bytes.fromhex(expected))
+    except ValueError:
         return False
-    return hmac.compare_digest(signature.encode(), _sign(expires, pin).encode())
-
-
-def _sign_file(video_id: str, expires: int) -> str:
-    fingerprint = hashlib.sha256(_pin().encode()).hexdigest()
-    message = f"file|{video_id}|{expires}|{fingerprint}".encode()
-    return hmac.new(_secret_key(), message, hashlib.sha256).hexdigest()
-
-
-def make_file_token(video_id: str, now: float | None = None) -> str:
-    """Token para players externos (VLC, mpv...), que não enviam o cookie do cofre.
-    Vale só para este vídeo e expira sozinho; trocar o PIN também o invalida."""
-    expires = int((now if now is not None else time.time()) + FILE_TTL)
-    return f"{expires}.{_sign_file(video_id, expires)}"
-
-
-def verify_file_token(token: str | None, video_id: str, now: float | None = None) -> bool:
-    if not token or not configured():
-        return False
-    expires_text, _, signature = token.partition(".")
-    if not expires_text.isdigit():
-        return False
-    expires = int(expires_text)
-    if expires < (now if now is not None else time.time()):
-        return False
-    return hmac.compare_digest(signature.encode(), _sign_file(video_id, expires).encode())
 
 
 def attempt(candidate: str) -> str:
-    """'ok', 'bad' (PIN errado) ou 'wait' (bloqueado por tentativas demais)."""
     global _fails, _blocked_until
-    pin = _pin()
     with _lock:
-        now = time.time()
+        now = time.monotonic()
         if now < _blocked_until:
             return "wait"
-        if pin and hmac.compare_digest(candidate.strip().encode(), pin.encode()):
+        if len(candidate) <= 1024 and _verify(candidate.strip()):
             _fails = 0
             return "ok"
         _fails += 1
@@ -144,3 +100,57 @@ def attempt(candidate: str) -> str:
             _fails = 0
             _blocked_until = now + COOLDOWN
         return "bad"
+
+
+def _prune(now: float) -> None:
+    for key in [key for key, expiry in _sessions.items() if expiry <= now]:
+        del _sessions[key]
+    for key in [key for key, (_, session, expiry) in _links.items()
+                if expiry <= now or session not in _sessions]:
+        del _links[key]
+
+
+def make_token() -> str:
+    with _lock:
+        now = time.monotonic()
+        _prune(now)
+        token = secrets.token_urlsafe(24)
+        _sessions[token] = now + config.VAULT_TTL
+        return token
+
+
+def verify_token(token: str | None) -> bool:
+    with _lock:
+        return _sessions.get(token, 0) > time.monotonic()
+
+
+def revoke(token: str | None) -> None:
+    with _lock:
+        _sessions.pop(token, None)
+        _prune(time.monotonic())
+
+
+def make_file_token(video_id: str, session: str | None) -> str:
+    with _lock:
+        now = time.monotonic()
+        _prune(now)
+        if session not in _sessions:
+            return ""
+        for token, (video, owner, _) in _links.items():
+            if video == video_id and owner == session:
+                _links[token] = (video_id, session, now + FILE_TTL)
+                return token
+        token = secrets.token_urlsafe(24)
+        _links[token] = (video_id, session, now + FILE_TTL)
+        return token
+
+
+def verify_file_token(token: str, video_id: str) -> bool:
+    with _lock:
+        now = time.monotonic()
+        _prune(now)
+        link = _links.get(token)
+        if link is None or link[0] != video_id:
+            return False
+        _links[token] = (video_id, link[1], now + FILE_TTL)
+        return True

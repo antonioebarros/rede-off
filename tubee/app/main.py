@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -19,7 +19,7 @@ BASE_DIR = Path(__file__).parent
 # Duas visões da mesma pasta: a pública (sem pastas marcadas com .oculto) e a
 # completa, usada só por quem abriu o cofre com o PIN.
 public_library = Library(config.VIDEOS_DIR)
-full_library = Library(config.VIDEOS_DIR, include_hidden=True)
+full_library = Library(config.VIDEOS_DIR, include_hidden=True, extra_root=config.VIDEOS_EXTRA_DIR)
 
 
 def _unlocked(request: Request) -> bool:
@@ -55,6 +55,14 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Tubee", lifespan=lifespan)
 app.add_middleware(Guard, names=('tubee',), env_prefix="TUBEE")  # anti DNS-rebinding e anti-CSRF
+@app.middleware("http")
+async def private_responses(request: Request, call_next):
+    response = await call_next(request)
+    if vault.COOKIE in request.cookies or request.url.path.startswith(("/vault", "/api/vault")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 def _site_context(request: Request) -> dict:
     return {"tz": config.TIMEZONE}
@@ -211,7 +219,8 @@ def watch(request: Request, video_id: str):
     folder = library.get_category(video.category_id)
     app_url, app_intent = external_player_links(
         str(request.base_url), video.id, video.path.name, video.title,
-        vault.make_file_token(video.id) if vault.configured() else "")
+        vault.make_file_token(video.id, request.cookies.get(vault.COOKIE))
+        if public_library.get_video(video.id) is None else "")
     return render(request, "player.html", {
         "video": video, "state": state, "prev": prev_v, "next": next_v,
         "app_url": app_url, "app_intent": app_intent,
@@ -258,7 +267,8 @@ async def vault_setup(request: Request):
     if pin != again:
         return RedirectResponse("/vault/setup?e=mismatch", status_code=303)
     try:
-        vault.set_pin(pin)
+        if not vault.set_pin(pin):
+            return RedirectResponse("/vault", status_code=303)
     except OSError:
         return RedirectResponse("/vault/setup?e=write", status_code=303)
     return _vault_opened()
@@ -277,7 +287,8 @@ async def vault_unlock(request: Request):
 
 
 @app.post("/vault/lock")
-def vault_lock():
+def vault_lock(request: Request):
+    vault.revoke(request.cookies.get(vault.COOKIE))
     response = RedirectResponse("/", status_code=303)
     response.delete_cookie(vault.COOKIE)
     return response
@@ -299,7 +310,11 @@ def original_file(request: Request, video_id: str, filename: str, t: str = ""):
     Apps externos não enviam o cookie do cofre; o token 't' (assinado, só deste vídeo)
     libera vídeos ocultos para eles."""
     library = full_library if vault.verify_file_token(t, video_id) else lib(request)
-    return range_response(request, _video_or_404(library, video_id).path)
+    video = _video_or_404(library, video_id)
+    response = range_response(request, video.path)
+    if public_library.get_video(video_id) is None:
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.get("/sub/{sub_id}")
@@ -312,7 +327,13 @@ def subtitle(request: Request, sub_id: str):
 
 @app.get("/thumb/{video_id}")
 def thumb(request: Request, video_id: str):
-    path = media.thumbnail(_video_or_404(lib(request), video_id))
+    video = _video_or_404(lib(request), video_id)
+    if video.private:
+        jpeg = media.private_thumbnail(video)
+        if jpeg is None:
+            raise HTTPException(404)
+        return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    path = media.thumbnail(video)
     if path is None:
         raise HTTPException(404)
     return FileResponse(path, media_type="image/jpeg",
@@ -388,9 +409,10 @@ def api_clear_progress(request: Request, video_id: str):
 # --- API JSON (cliente desktop nativo) -------------------------------------
 def _video_json(library: Library, video, progress: dict[str, float],
                 brief_map: dict[str, dict] | None = None,
-                with_file_token: bool = False) -> dict:
+                session: str | None = None) -> dict:
     thumb_v = video
-    token = vault.make_file_token(video.id) if (with_file_token and vault.configured()) else ""
+    token = (vault.make_file_token(video.id, session)
+             if session and public_library.get_video(video.id) is None else "")
     q = f"?t={token}" if token else ""
     prog = progress.get(video.id, 0.0)
     brief = (brief_map or {}).get(video.id) or {}
@@ -407,7 +429,7 @@ def _video_json(library: Library, video, progress: dict[str, float],
         "progress": prog,
         "watched": prog >= 0.90,
         "thumb_id": thumb_v.id,
-        "file_path": f"/file/{video.id}/{video.path.name}{q}",
+        "file_path": f"/file/{video.id}/{quote(video.path.name, safe='')}{q}",
         "subtitles": [
             {"id": s.id, "lang": s.lang, "label": s.label, "path": f"/sub/{s.id}"}
             for s in video.subtitles
@@ -452,6 +474,7 @@ def _cat_json(cat, progress: dict[str, float], all_meta: dict[str, dict] | None 
         "watched_count": watched_count,
         "total_size_bytes": cat.total_size_bytes,
         "hidden": cat.hidden,
+        "temp": cat.temp,
         "thumb_id": first.id if first else None,
         "has_grid": has_grid,
         "has_banner": has_banner,
@@ -584,7 +607,7 @@ def api_video(request: Request, video_id: str):
     prev_v, next_v = library.neighbors(video)
     folder = library.get_category(video.category_id)
     return {
-        "video": _video_json(library, video, progress, brief, with_file_token=True),
+        "video": _video_json(library, video, progress, brief, session=request.cookies.get(vault.COOKIE)),
         "saved": db.get_progress(video.id),
         "prev": _video_json(library, prev_v, progress, brief) if prev_v else None,
         "next": _video_json(library, next_v, progress, brief) if next_v else None,
@@ -610,8 +633,8 @@ def api_vault_unlock(body: VaultUnlockIn):
         raise HTTPException(404, "Cofre não configurado")
     result = vault.attempt(body.pin)
     if result != "ok":
-        status = 429 if result == "locked" else 401
-        raise HTTPException(status, "Muitas tentativas" if result == "locked" else "PIN incorreto")
+        status = 429 if result == "wait" else 401
+        raise HTTPException(status, "Muitas tentativas" if result == "wait" else "PIN incorreto")
     response = JSONResponse({"ok": True})
     response.set_cookie(vault.COOKIE, vault.make_token(), max_age=config.VAULT_TTL,
                         httponly=True, samesite="lax")
@@ -619,7 +642,8 @@ def api_vault_unlock(body: VaultUnlockIn):
 
 
 @app.post("/api/vault/lock")
-def api_vault_lock():
+def api_vault_lock(request: Request):
+    vault.revoke(request.cookies.get(vault.COOKIE))
     response = JSONResponse({"ok": True})
     response.delete_cookie(vault.COOKIE)
     return response

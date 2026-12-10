@@ -14,8 +14,13 @@
 lab/backup/
 **/vpn-*.json
 **/*.key
+**/*.keystore
+**/*.jks
+**/*.p12
 **/*.conf
 !default.conf.example
+!ferramentas/nginx.conf
+!lab/isolamento/squid.conf
 
 # 3. Arquivos gerados dinamicamente pelo proxy e DNS do lab
 lab/generated/
@@ -62,6 +67,9 @@ build/
 venv/
 .venv/
 .idea/
+**/.gradle/
+**/local.properties
+**/.vazio/
 .vscode/
 
 # 7. Sub-repositórios antigos

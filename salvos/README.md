@@ -59,11 +59,10 @@ O Salvos baixa páginas **a partir do seu PC**, então vem fechado por padrão:
 
 - **Só a internet pública:** endereços que apontam para a sua rede (localhost, 192.168.x.x,
   outros containers como o Tubee, roteador) são bloqueados, inclusive em redirecionamentos.
-  Para liberar de propósito: `SALVOS_ALLOW_PRIVATE=1`.
 - **Conteúdo salvo não executa nada:** o HTML passa por uma lista de tags permitidas; scripts,
   formulários, iframes, SVG e atributos como `onclick` são removidos, e a página tem uma
   política de segurança (CSP) que proíbe scripts que não sejam do próprio Salvos.
-- **Só este PC por padrão** (`SALVOS_BIND=127.0.0.1`). Para abrir pelo celular, rode
+- **Porta local em loopback**. Para abrir pelo celular, rode
   `./salvos.sh setup` e libere o acesso pela rede: qualquer aparelho do seu Wi-Fi poderá ler e
   apagar seus salvos. **Não exponha o Salvos na internet.**
 - Aceita só os nomes `localhost`, `*.localhost`, IPs e o que estiver em `SALVOS_HOSTS`

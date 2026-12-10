@@ -8,9 +8,8 @@ services:
     container_name: tubee-downloads
     # DL_MUSIC_ENABLED e outras opções vão do .env para dentro do container
     env_file: .env
-    ports:
-      # DL_BIND=127.0.0.1: só este PC (padrão, mais seguro). 0.0.0.0: também o celular na mesma rede.
-      - "${DL_BIND:-127.0.0.1}:${DL_PORT:-8120}:8000"
+    environment:
+      - OUTBOUND_PROXY=http://saida:3128
     volumes:
       # Sua biblioteca de vídeos (ou ./downloads/videos se rodar fora da Rede Off).
       - ${DL_VIDEOS:-./downloads/videos}:/videos
@@ -19,10 +18,48 @@ services:
       # Histórico de downloads e cache do yt-dlp
       - ./data:/data
     networks:
+      - privada
+    restart: unless-stopped
+
+  entrada:
+    image: docker.io/library/nginx:stable-alpine
+    container_name: tubee-downloads-gateway
+    depends_on:
+      - tubee-downloads
+    environment:
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+      APP_UPSTREAM: tubee-downloads
+    ports:
+      - "127.0.0.1:${DL_PORT:-8120}:8000"
+    volumes:
+      - ../lab/isolamento/ingress.conf.template:/etc/nginx/templates/default.conf.template:ro
+    security_opt:
+      - label=disable
+      - no-new-privileges:true
+    networks:
       - lab
+      - privada
+    restart: unless-stopped
+
+  saida:
+    container_name: tubee-downloads-saida
+    build:
+      context: ../lab/isolamento
+      dockerfile: Containerfile
+    networks:
+      - privada
+      - internet
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     restart: unless-stopped
 
 networks:
   lab:
     name: lab
-    external: true   # criada pelo ./lab (ou pelo downloads.sh) se não existir
+    external: true
+  privada:
+    internal: true
+  internet:
+    enable_ipv6: false

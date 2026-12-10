@@ -222,8 +222,40 @@
     copyBtn.textContent = ok ? "link copiado" : "não consegui copiar";
     setTimeout(() => { copyBtn.textContent = "copiar link"; }, 2000);
   };
-  // O aparelho não decodifica o vídeo (comum em celulares antigos): sugere o app
+  // O aparelho não decodifica o vídeo (comum em celulares antigos): sugere o app.
+  // Se o erro ou travamento acontecer no meio de um vídeo longo, tenta retomar do ponto atual antes de desistir.
+  let stallTimer = null, recoverAttempts = 0, lastRecoverWindow = 0;
+  function tryRecover() {
+    clearTimeout(stallTimer);
+    if (video.paused || video.ended || !video.currentTime) return false;
+    const now = Date.now();
+    if (now - lastRecoverWindow > 30000) { recoverAttempts = 0; lastRecoverWindow = now; }
+    if (recoverAttempts >= 3) return false;
+    recoverAttempts += 1;
+    const pos = video.currentTime;
+    const rate = video.playbackRate || 1;
+    showNotice("Reconectando vídeo…");
+    video.src = `/media/${id}`;
+    video.load();
+    video.addEventListener("loadedmetadata", () => {
+      notice.hidden = true;
+      if (pos > 0 && (!video.duration || pos < video.duration - 1)) video.currentTime = pos;
+      video.playbackRate = rate;
+      const p = video.play();
+      if (p && p.catch) p.catch(() => {});
+    }, { once: true });
+    return true;
+  }
+  const scheduleStallRecovery = () => {
+    clearTimeout(stallTimer);
+    if (video.paused || video.ended) return;
+    stallTimer = setTimeout(() => { tryRecover(); }, 4500);
+  };
+  video.addEventListener("stalled", scheduleStallRecovery);
+  video.addEventListener("waiting", scheduleStallRecovery);
+  video.addEventListener("playing", () => { clearTimeout(stallTimer); notice.hidden = true; });
   video.addEventListener("error", () => {
+    if (tryRecover()) return;
     showNotice("Este aparelho não conseguiu tocar o vídeo aqui. Use “Reproduzir no app”.");
     if (appBox) appBox.hidden = false;
   });

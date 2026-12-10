@@ -1,0 +1,16 @@
+server {
+    listen 8000;
+    client_max_body_size 1m;
+    access_log off;
+
+    location / {
+        # O DNS da rede interna acompanha recriações do container da aplicação.
+        resolver ${NGINX_LOCAL_RESOLVERS} valid=5s;
+        set $backend "${APP_UPSTREAM}:8000";
+        proxy_pass http://$backend;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_read_timeout 180s;
+        proxy_buffering off;
+    }
+}

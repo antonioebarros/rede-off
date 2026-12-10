@@ -18,7 +18,6 @@ VIDEOS = Path(os.environ.get("DL_VIDEOS_DIR", "/videos"))
 MUSIC = Path(os.environ.get("DL_MUSIC_DIR", "/music"))
 MUSIC_ENABLED = os.environ.get("DL_MUSIC_ENABLED", "1") != "0"
 DATA = Path(os.environ.get("DL_DATA_DIR", "/data"))
-ALLOW_PRIVATE = os.environ.get("DL_ALLOW_PRIVATE") == "1"
 MIN_FREE = int(os.environ.get("DL_MIN_FREE_GB", "2")) * 1024 ** 3
 
 LANG_RE = re.compile(r"^[A-Za-z0-9_-]{2,12}$")
@@ -37,18 +36,22 @@ class Falha(Exception):
 
 
 # ---------- segurança do endereço ----------
+OUTBOUND_PROXY = os.environ.get("OUTBOUND_PROXY", "")
+
 
 def check_url(url):
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise Falha("Use um endereço que comece com http:// ou https://")
+    if parts.username is not None or parts.password is not None:
+        raise Falha("Endereços com credenciais são recusados.")
+    if OUTBOUND_PROXY:
+        return  # o proxy valida o destino e estabelece a conexão
     try:
         infos = socket.getaddrinfo(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80),
                                    proto=socket.IPPROTO_TCP)
     except socket.gaierror:
         raise Falha(f"Não consegui encontrar o site “{parts.hostname}”. Confira o endereço e a conexão.")
-    if ALLOW_PRIVATE:
-        return
     for info in infos:
         if not ipaddress.ip_address(info[4][0].split("%")[0]).is_global:
             raise Falha("Esse endereço aponta para dentro da sua rede, então foi bloqueado por segurança.")
@@ -123,7 +126,7 @@ def _common_opts():
         "quiet": True, "no_warnings": True, "logger": _Quiet(), "noplaylist": True,
         "socket_timeout": 25, "retries": 5, "fragment_retries": 5,
         "cachedir": str(DATA / "cache"), "windowsfilenames": True, "updatetime": False,
-        "color": "never",
+        "color": "never", "proxy": OUTBOUND_PROXY,
     }
 
 

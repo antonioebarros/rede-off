@@ -51,6 +51,14 @@ ensure_network() {
 
 # Igual ao Livrex e ao Tubee: o container é criado pelo compose.yaml
 compose() {
+  local extra
+  extra=$(env_get MUSIC_EXTRA_PATH "")
+  if [ -n "$extra" ] && [ -d "$extra" ]; then
+    export MUSIC_EXTRA_MOUNT="$extra"
+  else
+    mkdir -p "$PWD/.vazio"
+    export MUSIC_EXTRA_MOUNT="$PWD/.vazio"
+  fi
   if podman compose version >/dev/null 2>&1; then
     podman compose "$@"
   elif command -v podman-compose >/dev/null 2>&1; then
@@ -261,7 +269,7 @@ cmd_pin() {
   read -r -s -p "Repita o PIN: " b; echo
   [ "${#a}" -ge 6 ] || die "Use um PIN com pelo menos 6 caracteres."
   [ "$a" = "$b" ] || die "Os PINs não conferem."
-  printf '%s\n' "$a" | podman exec -i "$NAME" sh -c 'umask 077; cat > /data/pin.txt'
+  printf '%s\n' "$a" | podman exec -i "$NAME" python -m app.pin /data || die "Não consegui salvar o PIN. Atualize a imagem do Pirata."
   say "PIN definido. Quem estava com o cofre aberto é trancado."
 }
 

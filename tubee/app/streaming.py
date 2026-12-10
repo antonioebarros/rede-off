@@ -8,6 +8,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 CHUNK = 1024 * 1024
+MAX_OPEN_RANGE = 16 * 1024 * 1024  # limita Range aberto ("bytes=0-") a 16 MB para evitar conexões longas que travam
 mimetypes.add_type("video/x-matroska", ".mkv")
 
 
@@ -20,7 +21,10 @@ def _parse_range(header: str, size: int) -> tuple[int, int] | None:
         start, end = max(size - int(last), 0), size - 1
     else:
         start = int(first)
-        end = min(int(last), size - 1) if last else size - 1
+        if last:
+            end = min(int(last), size - 1)
+        else:
+            end = min(start + MAX_OPEN_RANGE - 1, size - 1)
     if start > end or start >= size:
         raise HTTPException(416, headers={"Content-Range": f"bytes */{size}"})
     return start, end

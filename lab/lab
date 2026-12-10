@@ -28,6 +28,10 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import vpn_backup
+from android_release import main as cmd_android
+from app_backup import DATABASES
+
 VERSAO = "0.9"
 HERE = Path(__file__).resolve().parent
 # No Debian o PATH de um usuário comum não inclui /usr/sbin (onde moram o ufw, o sysctl...).
@@ -92,10 +96,14 @@ def settings():
     if not vpn_port.isdigit() or not (1 <= int(vpn_port) <= 65535):
         die(f"LAB_VPN_PORT inválida no lab/.env: '{vpn_port}'.")
     vpn_port = int(vpn_port)
+    bind = cfg.get("LAB_BIND", "127.0.0.1")
+    vpn_bind = cfg.get("LAB_VPN_BIND", "")
+    if bind != "127.0.0.1" or vpn_bind not in ("", "10.8.0.1"):
+        die("O gateway usa LAB_BIND=127.0.0.1 e, com WireGuard, LAB_VPN_BIND=10.8.0.1.")
     return {
         "port": int(port),
-        "bind": cfg.get("LAB_BIND", "127.0.0.1"),
-        "vpn_bind": cfg.get("LAB_VPN_BIND", ""),
+        "bind": bind,
+        "vpn_bind": vpn_bind,
         "vpn_port": vpn_port,
         "domain": cfg.get("LAB_DOMAIN", "localhost"),
     }
@@ -184,8 +192,9 @@ def need_engine():
 
 
 # ---------- instalar o que falta (Debian/Ubuntu: apt; Bazzite: Homebrew) ----------
-PACOTES_APT = {"podman": "podman", "compose": "podman-compose", "wg": "wireguard-tools"}
-NOMES_FERRAMENTAS = {"podman": "Podman", "compose": "podman-compose", "wg": "WireGuard (wireguard-tools)"}
+PACOTES_APT = {"podman": "podman", "compose": "podman-compose", "wg": "wireguard-tools", "gpg": "gnupg"}
+NOMES_FERRAMENTAS = {"podman": "Podman", "compose": "podman-compose", "wg": "WireGuard", "gpg": "GnuPG"}
+PACOTES_BREW = {"compose": "podman-compose", "gpg": "gnupg"}
 
 
 def gerenciador_pacotes():
@@ -198,7 +207,7 @@ def gerenciador_pacotes():
 
 
 def ferramentas_faltando():
-    """O que falta entre: podman, compose, wg. Confere de novo a cada chamada."""
+    """Confere os programas necessários para os serviços e o assistente de VPN."""
     global ENGINE, COMPOSE
     ENGINE = COMPOSE = None
     faltam = []
@@ -211,19 +220,20 @@ def ferramentas_faltando():
             except SystemExit:
                 if not COMPOSE:
                     faltam.append("compose")
-    if not shutil.which("wg"):
-        faltam.append("wg")
+    for comando in ("wg", "gpg"):
+        if not shutil.which(comando):
+            faltam.append(comando)
     return faltam
 
 
 def dica_instalar(faltam=None):
     """O comando para o terminal, conforme a distro."""
-    faltam = faltam or ["podman", "compose", "wg"]
+    faltam = faltam or ["podman", "compose", "wg", "gpg"]
     mgr = gerenciador_pacotes()
     if mgr == "apt":
         return "sudo apt install " + " ".join(PACOTES_APT[x] for x in faltam)
-    if mgr == "brew" and faltam == ["compose"]:
-        return "brew install podman-compose"
+    if mgr == "brew" and all(x in PACOTES_BREW for x in faltam):
+        return "brew install " + " ".join(PACOTES_BREW[x] for x in faltam)
     return "instale os pacotes do seu sistema: " + ", ".join(PACOTES_APT[x] for x in faltam)
 
 
@@ -244,8 +254,8 @@ def instalar_ferramentas():
         ])
         if rc != 0:
             die(f"Não consegui instalar pelo apt (sem internet?). No terminal:  {dica_instalar(faltam)}")
-    elif mgr == "brew" and faltam == ["compose"]:
-        if run(["brew", "install", "podman-compose"]) != 0:
+    elif mgr == "brew" and all(x in PACOTES_BREW for x in faltam):
+        if run(["brew", "install", *(PACOTES_BREW[x] for x in faltam)]) != 0:
             die("Não consegui instalar o podman-compose (sem internet?).")
     else:
         die(f"Faltam: {nomes}. {dica_instalar(faltam)}")
@@ -265,11 +275,11 @@ def _ufw_ativo():
         return False
 
 
-def run(cmd, cwd=None, quiet=False):
+def run(cmd, cwd=None, quiet=False, env=None):
     """Roda um comando; devolve o código de saída."""
     if quiet:
-        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True).returncode
-    return subprocess.run(cmd, cwd=cwd).returncode
+        return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True).returncode
+    return subprocess.run(cmd, cwd=cwd, env=env).returncode
 
 
 def out(cmd):
@@ -362,13 +372,15 @@ def load_service(folder):
     if setup and "configurar" not in usados:   # o campo antigo "setup" vira a ação "configurar"
         acoes.insert(0, {"id": "configurar", "titulo": "Configurar", "descricao": "Configuração do serviço",
                          "comando": setup, "interativo": True})
+    container = str(data.get("container", sid))
     return {
         "id": sid,
         "acoes": acoes,
         "name": str(data.get("name", sid)),
         "description": str(data.get("description", "")),
         "icon": str(data.get("icon", "●")),
-        "container": str(data.get("container", sid)),
+        "container": container,
+        "containers": [container, *(data.get("containers_auxiliares") or [])],
         "port": port,
         "setup": next((a["comando"] for a in acoes if a["id"] == "configurar"), ""),
         "compose": str(data.get("compose", "compose.yaml")),
@@ -460,6 +472,8 @@ NGINX_SERVICE = """
 server {{
     listen 80;
     server_name {names};
+    client_max_body_size {body_limit};
+    {private_logs}
 
     location / {{
         # Variável + resolver: o nginx só procura o container na hora do acesso.
@@ -478,7 +492,6 @@ server {{
         proxy_request_buffering off;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
-        client_max_body_size 0;
     }}
 
     error_page 502 503 504 /down.html;
@@ -512,7 +525,6 @@ ICON_PATHS = {
     "radiox": '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
     "pirata": '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
     "salvos": '<path d="M6 3h12v18l-6-4-6 4z"/>',
-    "guanaco": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
     "tubee": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
     "teletransporte": '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
     "wiki": '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
@@ -698,7 +710,10 @@ def sync(services=None, quiet=False):
             domain_list += [f"livrex.{cfg['domain']}", f"livrex.{VPN_DOMAIN}"]
         names = " ".join(dict.fromkeys(domain_list))
         conf += NGINX_SERVICE.format(
-            name=s["name"], id=s["id"], names=names, container=s["container"], port=s["port"]
+            name=s["name"], id=s["id"], names=names, container=s["container"], port=s["port"],
+            body_limit={"teletransporte": "4100m", "tubee": "12m", "ferramentas": "20m"}.get(s["id"], "1m"),
+            private_logs=("access_log off; error_log /dev/stderr crit;"
+                          if s["id"] in {"tubee", "legal", "pirata", "teletransporte"} else ""),
         )
     (GEN_CONF / "default.conf").write_text(conf, encoding="utf-8")
     (GEN_HTML / "index.html").write_text(render_home(services, cfg), encoding="utf-8")
@@ -716,8 +731,64 @@ def sync(services=None, quiet=False):
 
 
 # ---------- comandos ----------
+def _extra_mount_env(service_dir: Path) -> dict[str, str]:
+    """Resolve pastas temporárias/criptografadas opcionais sem quebrar o compose se desmontadas."""
+    env = os.environ.copy()
+    env_vars: dict[str, str] = {}
+    env_file = service_dir / ".env"
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = line.strip()
+            if s and not s.startswith("#") and "=" in s:
+                k, v = s.split("=", 1)
+                env_vars[k.strip()] = v.strip().strip('"').strip("'")
+    for var_path, var_mount in (
+        ("MUSIC_EXTRA_PATH", "MUSIC_EXTRA_MOUNT"),
+        ("TUBEE_VIDEOS_EXTRA", "TUBEE_VIDEOS_EXTRA_MOUNT"),
+    ):
+        if var_path in env_vars or (service_dir / ".vazio").exists():
+            val = env_vars.get(var_path, "")
+            if val and Path(val).is_dir():
+                env[var_mount] = val
+            else:
+                vazio = service_dir / ".vazio"
+                vazio.mkdir(exist_ok=True)
+                env[var_mount] = str(vazio)
+    return env
+
+
 def compose_in(service, *args):
-    return run(COMPOSE + ["-f", service["compose"], *args], cwd=service["dir"])
+    return run(COMPOSE + ["-f", service["compose"], *args], cwd=service["dir"], env=_extra_mount_env(service["dir"]))
+
+
+def container_snapshot(name):
+    return out([ENGINE, "inspect", "--type", "container", "-f", "{{.Id}} {{.State.Status}}", name])
+
+
+def start_service(service, rebuild=False):
+    names = service["containers"]
+    previous = {}
+    flags = []
+    if rebuild:
+        if compose_in(service, "build") != 0:
+            return False
+        previous = {name: container_snapshot(name).partition(" ")[0] for name in names}
+        flags = ["--no-build"]
+        if any(previous.values()):
+            flags.append("--force-recreate")
+
+    if compose_in(service, "up", "-d", *flags) != 0:
+        return False
+
+    for name in names:
+        identifier, _, state = container_snapshot(name).partition(" ")
+        if state != "running":
+            warn(f"O container '{name}' não está rodando após o Compose.")
+            return False
+        if previous.get(name) == identifier:
+            warn(f"O Compose manteve o container antigo '{name}' após a reconstrução.")
+            return False
+    return True
 
 
 def start_gateway():
@@ -738,15 +809,16 @@ def start_gateway():
 
 def cmd_up(args):
     need_engine()
+    rebuild = "--build" in args
     all_services = find_services()
-    services = pick(all_services, args)
+    services = pick(all_services, [arg for arg in args if arg != "--build"])
     if not all_services:
         warn("Nenhum serviço encontrado (nenhuma pasta com lab.json ao lado de 'lab').")
     ensure_network()
     failed = []
     for s in services:
         say(f"{B}Iniciando {s['name']}...{Z}")
-        if compose_in(s, "up", "-d") != 0:
+        if not start_service(s, rebuild):
             failed.append(s)
             fail(f"{s['name']} não iniciou.")
             if s["setup"]:
@@ -771,10 +843,14 @@ def cmd_up(args):
 def cmd_down(args):
     need_engine()
     services = pick(find_services(), args)
+    problemas = 0
     for s in services:
-        if container_state(s["container"]) == "running":
-            run([ENGINE, "stop", s["container"]], quiet=True)
-            ok(f"{s['name']} parado.")
+        if any(container_state(name) == "running" for name in s["containers"]):
+            if compose_in(s, "stop") == 0:
+                ok(f"{s['name']} parado.")
+            else:
+                fail(f"Não consegui parar {s['name']}.")
+                problemas += 1
         else:
             say(f"{D}{s['name']} já estava parado.{Z}")
     if not args and container_state(GATEWAY) == "running":
@@ -783,6 +859,8 @@ def cmd_down(args):
     if not args and container_state(DNS_CONTAINER) == "running":
         run([ENGINE, "stop", DNS_CONTAINER], quiet=True)
         ok("DNS dos nomes .lab parado.")
+    if problemas:
+        sys.exit(1)
 
 
 def cmd_restart(args):
@@ -1093,8 +1171,13 @@ def port_open(tokens, port, proto):
 
 
 def latest_backup():
-    arquivos = sorted(BACKUP_DIR.glob("vpn-*.json")) if BACKUP_DIR.exists() else []
-    return arquivos[-1] if arquivos else None
+    arquivos = backup_files()
+    return arquivos[0] if arquivos else None
+
+
+def backup_files():
+    return sorted((*BACKUP_DIR.glob("vpn-*.gpg"), *BACKUP_DIR.glob("vpn-*.json")),
+                  key=lambda path: (path.stem, path.suffix == ".gpg"), reverse=True)
 
 
 def doctor_checks():
@@ -1241,20 +1324,22 @@ def doctor_checks():
 
         # firewall
         if shutil.which("firewall-cmd") and subprocess.run(["systemctl", "is-active", "--quiet", "firewalld"]).returncode == 0:
-            r = subprocess.run(["firewall-cmd", "--list-ports"], capture_output=True, text=True)
-            if r.returncode != 0:
-                c.append(chk("info", "Não consegui ler o firewall sem sudo", "Se algo não abrir no celular, rode:  ./lab vpn apply", id="firewall-ilegivel"))
+            entrada = subprocess.run(["firewall-cmd", "--list-ports"], capture_output=True, text=True)
+            zona = subprocess.run(["firewall-cmd", f"--zone={FIREWALL_ZONE}", "--list-ports"],
+                                  capture_output=True, text=True)
+            iface = subprocess.run(["firewall-cmd", f"--get-zone-of-interface={VPN_IF}"],
+                                   capture_output=True, text=True)
+            if entrada.returncode != 0:
+                c.append(chk("info", "Não consegui ler o firewall sem sudo", id="firewall-ilegivel"))
+            elif (not port_open(entrada.stdout.split(), st["port"], "udp")
+                  or iface.stdout.strip() != FIREWALL_ZONE
+                  or any(not port_open(zona.stdout.split(), p, proto) for p, proto in vpn_ports(cfg))):
+                c.append(chk("aviso", "Faltam regras específicas do WireGuard no firewall",
+                             "Rode:  ./lab vpn apply", id="firewall-bloqueando", conserto=True, admin=True))
             else:
-                abertas = r.stdout.split()
-                faltam = [f"{p}/{pr}" for p, pr in [(st["port"], "udp"), (53, "udp"), (53, "tcp"), (cfg["vpn_port"], "tcp")]
-                          if not port_open(abertas, p, pr)]
-                if faltam:
-                    c.append(chk("aviso", f"O firewall pode estar bloqueando: {', '.join(faltam)}", "Rode:  ./lab vpn apply",
-                                 id="firewall-bloqueando", conserto=True, admin=True))
-                else:
-                    c.append(chk("ok", "Firewall liberado para a VPN"))
+                c.append(chk("ok", "Firewall liberado para a VPN"))
         elif _ufw_ativo():     # ufw: só dá para ler as regras como administrador; o vpn apply deixa uma marca
-            if (vpn_dir() / ".ufw-aplicado").exists():
+            if (vpn_dir() / ".ufw-portas-wglab").exists():
                 c.append(chk("ok", "Firewall (ufw) liberado para a VPN"))
             else:
                 c.append(chk("aviso", "O firewall (ufw) ainda não foi liberado para a VPN",
@@ -1291,24 +1376,78 @@ def cmd_doctor(args):
 
 def lista_backups():
     """Os backups da VPN, do mais novo para o mais velho (cada um é um dicionário)."""
-    arquivos = sorted(BACKUP_DIR.glob("vpn-*.json"), reverse=True) if BACKUP_DIR.exists() else []
     res = []
-    for f in arquivos:
-        try:
-            st = json.loads(f.read_text(encoding="utf-8"))
-            nomes, endereco, valido = sorted(st.get("peers", {})), st.get("endpoint", ""), True
-        except (ValueError, OSError, AttributeError):
-            nomes, endereco, valido = [], "", False
+    for f in backup_files():
+        criptografado = f.suffix == ".gpg"
+        nomes, endereco, valido = [], "", True
+        if not criptografado:
+            try:
+                st = vpn_backup.read(f, VPN_NET)
+                nomes, endereco = sorted(st["peers"]), st["endpoint"]
+            except (ValueError, OSError):
+                valido = False
         try:   # a data está no nome do arquivo (mais confiável que a data do arquivo no HD)
             quando = datetime.strptime(f.stem[4:], "%Y%m%d-%H%M%S")
         except ValueError:
             quando = datetime.fromtimestamp(f.stat().st_mtime)
         res.append({"arquivo": f.name, "caminho": str(f), "quando": quando.isoformat(timespec="seconds"),
-                    "aparelhos": nomes, "endereco": endereco, "valido": valido})
+                    "aparelhos": nomes, "endereco": endereco, "valido": valido,
+                    "criptografado": criptografado})
     return res
 
 
+def dados_do_app(app, action, data=None):
+    need_engine()
+    container, _ = DATABASES[app]
+    worker = (HERE / "app_backup.py").read_text(encoding="utf-8")
+    command = [ENGINE, "exec", "-i", container, "python3", "-c", worker, action, app]
+    result = subprocess.run(command, input=data if data is not None else b"", capture_output=True, timeout=60)
+    if result.returncode:
+        raise ValueError(f"Não consegui acessar os dados de {app}. Confira se o serviço está no ar e o arquivo é compatível.")
+    return result.stdout
+
+
+def backup_dados(args):
+    if len(args) != 1 or args[0] not in DATABASES:
+        die("Use lab backup --dados pirata ou lab backup --dados tubee.")
+    app = args[0]
+    try:
+        data = dados_do_app(app, "export")
+        BACKUP_DIR.mkdir(mode=0o700, exist_ok=True)
+        date = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        destination = BACKUP_DIR / f"dados-{app}-{date}.gpg"
+        vpn_backup.encrypt_bytes(data, destination)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        die(f"Não consegui guardar os dados: {exc}")
+    ok(f"Backup criptografado de {app} salvo em {destination}")
+
+
+def restore_dados(args):
+    forcar = "--forcar" in args
+    paths = [arg for arg in args if arg != "--forcar"]
+    if len(paths) != 1 or paths[0].startswith("-"):
+        die("Use lab restore --dados ARQUIVO.gpg [--forcar].")
+    source = Path(paths[0])
+    if not source.is_file() and source.name == str(source):
+        source = BACKUP_DIR / source
+    try:
+        data = vpn_backup.decrypt(source)
+        header = json.loads(data)
+        app = header.get("app") if isinstance(header, dict) else None
+        if not isinstance(app, str) or app not in DATABASES:
+            raise ValueError("O arquivo é de outro tipo de backup.")
+        dados_do_app(app, "restore" if forcar else "verify", data)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        die(f"Não consegui processar o backup: {exc}")
+    if forcar:
+        ok(f"Dados de {app} restaurados.")
+    else:
+        ok(f"Backup de {app} validado em um banco temporário. Use --forcar para restaurar no app.")
+
+
 def cmd_backup(args):
+    if args[:1] == ["--dados"]:
+        return backup_dados(args[1:])
     como_json = "--json" in args
     f = vpn_dir() / "state.json"
     if "--listar" in args:
@@ -1329,27 +1468,30 @@ def cmd_backup(args):
         if not dados["backups"]:
             say("  (nenhum ainda: lab backup)")
         for b in dados["backups"]:
-            say(f"  {b['arquivo']:<28} {len(b['aparelhos'])} aparelho(s): {', '.join(b['aparelhos'])}")
+            tipo = "criptografado" if b["criptografado"] else "legado em texto puro"
+            say(f"  {b['arquivo']:<28} {tipo}")
         return
     if not f.exists():
         die("Não há VPN para guardar. (Crie com:  lab vpn init IP)")
-    BACKUP_DIR.mkdir(exist_ok=True)
-    destino = BACKUP_DIR / f"vpn-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
-    shutil.copyfile(f, destino)
+    BACKUP_DIR.mkdir(mode=0o700, exist_ok=True)
+    destino = BACKUP_DIR / f"vpn-{datetime.now().strftime('%Y%m%d-%H%M%S')}.gpg"
     try:
-        os.chmod(destino, 0o600)
-    except OSError:
-        pass  # alguns discos (exFAT/NTFS) não guardam permissões
-    for velho in sorted(BACKUP_DIR.glob("vpn-*.json"))[:-5]:
+        vpn_backup.encrypt(f, destino)
+    except (ValueError, OSError) as e:
+        die(f"Não consegui criptografar o backup: {e}")
+    for velho in sorted(BACKUP_DIR.glob("vpn-*.gpg"))[:-5]:
         velho.unlink()
     if como_json:
         say(json.dumps({"arquivo": destino.name, "caminho": str(destino)}, ensure_ascii=False))
         return
     ok(f"Backup das chaves da VPN: {destino}")
-    warn("Esse arquivo contém as chaves privadas: guarde só em lugar criptografado (o seu HD).")
+    if any(BACKUP_DIR.glob("vpn-*.json")):
+        warn("Ainda há backups JSON em texto puro. Depois de verificar o backup novo, remova as cópias antigas.")
 
 
 def cmd_restore(args):
+    if args[:1] == ["--dados"]:
+        return restore_dados(args[1:])
     forcar = "--forcar" in args
     como_json = "--json" in args
     args = [a for a in args if a not in ("--forcar", "--json")]
@@ -1359,10 +1501,9 @@ def cmd_restore(args):
     if not src or not src.exists():
         die(f"Nenhum backup encontrado em {BACKUP_DIR}. Rode primeiro:  lab backup")
     try:
-        st = json.loads(src.read_text(encoding="utf-8"))
-        assert {"endpoint", "port", "server_private", "server_public", "peers"} <= st.keys()
-    except (ValueError, AssertionError, OSError):
-        die(f"{src} não parece um backup da VPN do lab.")
+        st = vpn_backup.read(src, VPN_NET)
+    except (ValueError, OSError) as e:
+        die(f"Não consegui ler o backup da VPN {src.name}: {e}")
     atual = vpn_dir() / "state.json"
     if atual.exists():
         if not forcar:
@@ -1542,8 +1683,8 @@ def instalar_plano(args):
         if mgr == "apt":
             est, admin_f = "falta", True
             det = f"Faltam estes programas: {nomes}. Posso instalar pelo apt (precisa de internet e da sua senha de administrador)."
-        elif mgr == "brew" and faltam == ["compose"]:
-            est, det = "falta", "Falta o podman-compose. Posso instalar pelo Homebrew (precisa de internet)."
+        elif mgr == "brew" and all(x in PACOTES_BREW for x in faltam):
+            est, det = "falta", f"Falta instalar: {nomes}. Posso usar o Homebrew (precisa de internet)."
         else:
             est, det = "bloqueado", f"Faltam estes programas: {nomes}. Instale com o gerenciador do seu sistema:  {dica_instalar(faltam)}"
     passos.append({"id": "ferramentas", "titulo": "Ferramentas", "estado": est, "detalhe": det,
@@ -1551,15 +1692,7 @@ def instalar_plano(args):
 
     # 2) chaves da VPN
     ultimo = latest_backup()
-    backup = None
-    if ultimo:
-        try:
-            nomes = sorted(json.loads(ultimo.read_text(encoding="utf-8")).get("peers", {}))
-            from datetime import datetime as _dt
-            quando = _dt.strptime(ultimo.stem[4:], "%Y%m%d-%H%M%S").isoformat(timespec="seconds")
-            backup = {"arquivo": ultimo.name, "quando": quando, "aparelhos": nomes}
-        except (ValueError, OSError, AttributeError):
-            backup = None
+    backup = next((b for b in lista_backups() if b["valido"]), None)
     passos.append({"id": "chaves", "titulo": "Chaves da VPN",
                    "estado": "ok" if tem_vpn else "falta",
                    "detalhe": f"As chaves já existem em {vpn_dir()}." if tem_vpn else "Ainda não há chaves da VPN neste computador.",
@@ -1793,7 +1926,10 @@ def vpn_load():
     f = vpn_dir() / "state.json"
     if not f.exists():
         die("A VPN ainda não foi criada. Rode:  lab vpn init IP-DO-COMPUTADOR")
-    return json.loads(f.read_text(encoding="utf-8"))
+    try:
+        return vpn_backup.read(f, VPN_NET)
+    except (ValueError, OSError) as e:
+        die(f"Configuração da VPN inválida: {e}")
 
 
 def vpn_server_conf(st):
@@ -1837,12 +1973,12 @@ def vpn_save(st):
     d = vpn_dir()
     d.mkdir(parents=True, exist_ok=True)
     os.chmod(d, 0o700)
+    (d / "peers").mkdir(mode=0o700, exist_ok=True)
+    os.chmod(d / "peers", 0o700)
     vpn_write(d / "state.json", json.dumps(st, indent=2))
     vpn_write(d / f"{VPN_IF}.conf", vpn_server_conf(st))
     for name, p in st["peers"].items():
         vpn_write(d / "peers" / f"{name}.conf", vpn_client_conf(st, p))
-    (d / "peers").mkdir(exist_ok=True)
-    os.chmod(d / "peers", 0o700)
 
 
 def vpn_show_qr(text):
@@ -1982,6 +2118,13 @@ def como_admin(passos):
     return rc
 
 
+FIREWALL_ZONE = "lab-wireguard"
+
+
+def vpn_ports(cfg):
+    return {(53, "udp"), (53, "tcp"), (cfg["vpn_port"], "tcp")}
+
+
 def vpn_apply(_args):
     st = vpn_load()
     vpn_save(st)  # regrava as configurações (pega mudanças como o DNS)
@@ -1990,23 +2133,31 @@ def vpn_apply(_args):
         ["install", "-d", "-m", "700", "/etc/wireguard"],
         ["install", "-m", "600", str(conf), f"/etc/wireguard/{VPN_IF}.conf"],
     ]
+    cfg = settings()
+    ports = sorted(vpn_ports(cfg))
     fw = shutil.which("firewall-cmd")
     if fw and subprocess.run(["systemctl", "is-active", "--quiet", "firewalld"]).returncode == 0:
+        zones = subprocess.run([fw, "--permanent", "--get-zones"], capture_output=True, text=True)
+        if zones.returncode != 0:
+            die("Não consegui consultar as zonas permanentes do firewalld.")
+        if FIREWALL_ZONE not in zones.stdout.split():
+            steps.append([fw, "--permanent", f"--new-zone={FIREWALL_ZONE}"])
         steps += [
-            ["firewall-cmd", "--permanent", f"--add-port={st['port']}/udp"],
-            ["firewall-cmd", "--permanent", f"--add-port={settings()['port']}/tcp"],
-            ["firewall-cmd", "--permanent", f"--add-port={settings()['vpn_port']}/tcp"],
-            ["firewall-cmd", "--permanent", "--add-port=53/udp"],
-            ["firewall-cmd", "--permanent", "--add-port=53/tcp"],
-            ["firewall-cmd", "--reload"],
+            [fw, "--permanent", f"--add-port={st['port']}/udp"],
+            [fw, "--permanent", f"--zone={FIREWALL_ZONE}", f"--change-interface={VPN_IF}"],
+            *([fw, "--permanent", f"--zone={FIREWALL_ZONE}", f"--add-port={port}/{proto}"]
+              for port, proto in ports),
+            [fw, "--reload"],
         ]
     ufw_regras = _ufw_ativo()
-    if ufw_regras:   # libera a porta do WireGuard e tudo o que chega pela interface da VPN (só quem tem chave)
+    if ufw_regras:
         steps += [
             ["ufw", "allow", f"{st['port']}/udp", "comment", "lab: WireGuard"],
-            ["ufw", "allow", "in", "on", VPN_IF, "comment", "lab: tráfego da VPN"],
+            *(["ufw", "allow", "in", "on", VPN_IF, "to", f"{VPN_NET}.1",
+               "port", str(port), "proto", proto, "comment", "lab: DNS e gateway"]
+              for port, proto in ports),
         ]
-    # Rootless não abre a porta 53 (DNS) sem isto. Vale para o seu usuário, pouco invasivo.
+    # O limite de portas baixas se aplica ao host inteiro.
     try:
         limite = int(Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text())
     except (OSError, ValueError):
@@ -2029,7 +2180,7 @@ def vpn_apply(_args):
     try:   # marca "a VPN do computador reflete as chaves atuais" (o assistente confere isto)
         (vpn_dir() / ".aplicado").touch()
         if ufw_regras:
-            (vpn_dir() / ".ufw-aplicado").touch()
+            (vpn_dir() / ".ufw-portas-wglab").touch()
     except OSError:
         pass
     say("  Teste: ligue a VPN no celular e rode, no celular, um ping para " + f"{VPN_NET}.1")
@@ -2085,7 +2236,7 @@ def cmd_help(_args=None):
     say(f"""{B}lab{Z}: a central da sua internet off
 
   lab                 mostra o estado de tudo
-  lab up [NOME...]    liga (sem nome: liga tudo e o proxy)
+  lab up [--build] [NOME...]    liga (sem nome: liga tudo e o proxy)
   lab down [NOME...]  desliga (sem nome: desliga tudo e o proxy)
   lab restart [NOME]  reinicia
   lab status          o mesmo que "lab" sem nada
@@ -2104,6 +2255,10 @@ def cmd_help(_args=None):
   lab backup          guarda as chaves da VPN (para o caso de formatar o computador)
   lab backup --listar mostra os backups guardados
   lab restore         traz as chaves de volta (depois:  lab vpn apply)
+  lab backup --dados pirata|tubee           guarda playlists ou progresso em arquivo criptografado
+  lab restore --dados ARQUIVO.gpg            testa a restauração em um banco temporário
+  lab restore --dados ARQUIVO.gpg --forcar   substitui os dados correspondentes no app
+  lab android         compila APKs com chave de assinatura local e faz backup da chave
   lab versao          mostra a versão
 
 Saída para programas (janela gráfica etc.): status, doctor, backup --listar, instalar --plano
@@ -2121,7 +2276,7 @@ COMMANDS = {
     "setup": cmd_setup, "config": cmd_setup,
     "acao": cmd_acao, "acoes": cmd_acao, "ação": cmd_acao, "ações": cmd_acao,
     "update": cmd_update, "atualizar": cmd_update,
-    "sync": cmd_sync, "atualizar": cmd_sync,
+    "sync": cmd_sync,
     "add": cmd_add, "adicionar": cmd_add,
     "open": cmd_open, "abrir": cmd_open,
     "vpn": cmd_vpn, "dns": cmd_dns,
@@ -2129,6 +2284,7 @@ COMMANDS = {
     "instalar": cmd_instalar, "install": cmd_instalar,
     "consertar": cmd_consertar, "fix": cmd_consertar,
     "backup": cmd_backup, "restore": cmd_restore, "restaurar": cmd_restore,
+    "android": cmd_android,
     "versao": cmd_versao, "--versao": cmd_versao, "-v": cmd_versao,
     "help": cmd_help, "ajuda": cmd_help, "-h": cmd_help, "--help": cmd_help,
 }

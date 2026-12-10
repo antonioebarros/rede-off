@@ -181,9 +181,11 @@ Tem uma pasta que você prefere que não apareça para qualquer um que pegue o s
 3. **Abra o cofre.** Toque no `_` e digite o PIN. As pastas marcadas aparecem com `[oculto]` ao lado do nome.
 4. **Feche** tocando no `_` de novo. Ele também fecha sozinho depois de 60 minutos.
 
-Se preferir definir o PIN no `.env`, use `TUBEE_PIN=1234`.
+Se preferir definir o PIN no `.env`, a variável legada `TUBEE_PIN` continua aceita. Para guardar somente o hash, retire a variável e crie o PIN pela tela.
 
-**Esqueceu o PIN?** Apague o arquivo `data/pin.txt` (e a linha `TUBEE_PIN`, se usou) e crie outro pela tela.
+PINs de `data/pin.txt` migram para o hash no primeiro desbloqueio bem-sucedido. A pasta extra configurada também fica atrás do PIN. O Tubee passou a usar o original para mídia privada, sem gravar remuxes em `data/cache`. As miniaturas privadas são geradas sob demanda e mantidas somente na memória do servidor. Use o player externo para formatos que o navegador não reproduz diretamente. Cópias de versões anteriores em `data/cache` devem ser removidas ou movidas para um volume criptografado.
+
+**Esqueceu o PIN?** Apague o arquivo `data/pin.hash` (e a linha `TUBEE_PIN`, se usou) e crie outro pela tela.
 
 > Seja realista: o cofre esconde de curiosos, não de especialistas. Ele não criptografa nada e não substitui uma senha de verdade.
 
@@ -221,7 +223,7 @@ ffmpeg -i entrada.mkv -c:v libx264 -c:a aac saida.mp4
 O navegador não entende o codec do vídeo, geralmente HEVC. No Android, use o botão "reproduzir no app".
 
 **O vídeo funciona no navegador, mas não no app externo.**
-Se a pasta é do cofre, recarregue a página do vídeo para gerar um link novo (ele vale por 6 horas).
+Se a pasta é do cofre, recarregue a página do vídeo para gerar um link novo (ele vale por 30 minutos de inatividade e é revogado ao fechar o cofre).
 
 **A porta 8000 já está em uso.**
 Mude `TUBEE_PORT=8080` no `.env` e recrie o container.
@@ -248,7 +250,7 @@ Quem usa o compose configura tudo no `.env`. Quem usa `podman run` passa com `-e
 | `TUBEE_VIDEOS`        | *(obrigatória)* | Pasta de vídeos no **seu computador**. Só no compose, vira o `-v ...:/videos:ro`.   |
 | `TUBEE_BIND`          | `127.0.0.1`     | Endereço de escuta no seu computador. `0.0.0.0` libera a rede local. Só no compose. |
 | `TUBEE_PORT`          | `8000`          | Porta no seu computador. Só no compose.                                             |
-| `TUBEE_PIN`           | *(vazio)*       | PIN do cofre. Vazio: o PIN é criado pela tela e salvo em `data/pin.txt`.            |
+| `TUBEE_PIN`           | *(vazio)*       | PIN do cofre. Vazio: o PIN é criado pela tela e salvo em `data/pin.hash`.            |
 | `TUBEE_VAULT_MINUTES` | `60`            | Quanto tempo o cofre fica aberto depois do PIN.                                     |
 | `TUBEE_SCAN_TTL`      | `30`            | Segundos entre uma leitura das pastas e a próxima.                                  |
 | `TUBEE_TZ`            | (do navegador)  | Fuso do relógio do letreiro, como `America/Sao_Paulo`. O `./tubee` preenche sozinho. |
@@ -263,10 +265,9 @@ Tudo que o Tubee grava está em `./data`:
 | ----------------- | ------------------------------------------------------------------------ |
 | `data/tubee.db`   | Banco SQLite com o progresso de cada vídeo.                              |
 | `data/cache/`     | MKV convertidos para MP4 e miniaturas (`thumbs/`). Pode apagar sem medo. |
-| `data/pin.txt`    | PIN do cofre (permissão 600), se criado pela tela.                       |
-| `data/secret.key` | Chave que assina o cookie do cofre e os links de "reproduzir no app".    |
+| `data/pin.hash`    | Hash com salt do PIN do cofre (permissão 600).                       |
 
-Para fazer backup do que importa, copie `data/tubee.db` e `data/pin.txt`.
+Para fazer backup do que importa, copie `data/tubee.db` e `data/pin.hash`.
 
 ## Como o MKV é tocado
 
@@ -302,7 +303,7 @@ Os IDs são derivados do caminho do arquivo. Isso mantém o progresso e os links
 - **Sem login e sem HTTPS.** Foi feito para a rede de casa. Não exponha na internet.
 - **Só serve o que o scan encontrou.** Nenhum caminho vindo da URL é usado para abrir arquivos; tudo passa por um ID conhecido.
 - **Os vídeos são montados como somente leitura.**
-- **O cofre** esconde as pastas marcadas com `.oculto`: elas nem entram no índice enquanto o cofre está fechado. A abertura usa um cookie assinado com HMAC e expira sozinho. Cinco PINs errados bloqueiam por um minuto.
+- **O cofre** esconde as pastas marcadas com `.oculto`: elas nem entram no índice enquanto o cofre está fechado. A abertura cria uma sessão revogável que expira sozinha. Cinco PINs errados bloqueiam por um minuto.
 - **Links de "reproduzir no app"** carregam um token assinado, válido para um único vídeo por 6 horas. Trocar o PIN invalida todos.
 
 ## Estrutura do código

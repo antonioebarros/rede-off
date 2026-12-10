@@ -48,12 +48,9 @@ Isso baixa um yt-dlp novo e refaz a imagem. A versão atual aparece no rodapé d
 
 O Tubee Downloads faz o seu PC baixar coisas, então vem fechado por padrão:
 
-- **Só este PC** abre o serviço (`DL_BIND=127.0.0.1`). Liberar para a rede (`./downloads.sh setup`)
-  permite que outros aparelhos mandem o seu PC baixar coisas e encher o disco.
-  **Nunca exponha na internet.**
-- **Só a internet pública:** o link que você cola não pode apontar para a sua rede (localhost,
-  192.168.x.x, outros containers). Atenção: isso vale para o link inicial; redirecionamentos
-  feitos de dentro do yt-dlp não são conferidos um a um.
+- **Acesso local e pela VPN do lab.** O proxy de saída faz as conexões públicas e bloqueia destinos internos.
+- O yt-dlp opera numa rede interna. O proxy aplica a política de saída às conexões para endereços públicos,
+  inclusive quando o download segue redirecionamentos.
 - Você nunca manda opções soltas para o yt-dlp: só escolhas fechadas (qualidade, idioma, legendas, pasta),
   todas validadas. As pastas ficam presas à sua biblioteca (sem `..`).
 - Antes de baixar, confere o espaço livre (mínimo de 2 GB; mude com `DL_MIN_FREE_GB`).

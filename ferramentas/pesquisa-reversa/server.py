@@ -8,6 +8,7 @@ from email.parser import BytesParser
 from email.policy import default as email_policy
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from typing import Any, Callable
@@ -65,7 +67,7 @@ class ServerConfig:
         """Build configuration from environment variables."""
         max_mb = int(os.environ.get("MAX_FILE_SIZE_MB", "15"))
         return cls(
-            host=os.environ.get("HOST", "0.0.0.0"),
+            host=os.environ.get("HOST", "127.0.0.1"),
             port=int(os.environ.get("PORT", "8000")),
             upload_dir=Path(os.environ.get("UPLOAD_DIR", str(BASE_DIR / "uploads"))),
             ttl_seconds=int(os.environ.get("IMAGE_TTL_SECONDS", "1800")),
@@ -95,10 +97,10 @@ def strip_image_metadata(data: bytes, ext: str) -> bytes:
 
     Esta imagem vai ser publicada na internet para os buscadores, então nada de GPS de casa.
     Levanta ValueError se não conseguir: quem chama deve recusar, nunca publicar o original.
-    GIF passa direto (não tem EXIF) para não perder a animação.
+    GIF é recusado para evitar preservar metadados ou remover a animação.
     """
     if ext == ".gif":
-        return data
+        raise ValueError("GIF precisa ser convertido para PNG ou WebP antes de publicar")
     try:
         import io
 
@@ -445,6 +447,9 @@ class ReverseSearchHandler(BaseHTTPRequestHandler):
                 HTTPStatus.OK,
                 {
                     "tunnel_provider": self.server.tunnel_provider,
+                    "publication_enabled": bool(
+                        self.server.tunnel_provider or self.server.public_base_url
+                    ),
                     "tunnel_status": self.server.tunnel_status,
                     "public_base_url": self.server.public_base_url,
                 },
@@ -488,6 +493,10 @@ class ReverseSearchHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, {"deleted": existed})
 
     def _handle_upload(self) -> None:
+        publish = bool(self.server.tunnel_provider or self.server.public_base_url)
+        if publish and self.headers.get("X-Publish-Image") != "yes":
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Confirme a publicação temporária da imagem.")
+            return
         # Allow a small overhead for multipart boundaries beyond the raw file size limit.
         body = self._read_body(self.server.config.max_file_size_bytes + 64 * 1024)
         if body is None:
@@ -522,7 +531,7 @@ class ReverseSearchHandler(BaseHTTPRequestHandler):
                                   "Imagens demais guardadas agora. Apague alguma ou espere expirar.")
             return
 
-        if self.server.config.strip_metadata:
+        if publish or self.server.config.strip_metadata:
             try:
                 image_bytes = strip_image_metadata(image_bytes, ext)
             except ValueError:
@@ -538,10 +547,14 @@ class ReverseSearchHandler(BaseHTTPRequestHandler):
         target_path = self.server.config.upload_dir / filename
         target_path.write_bytes(image_bytes)
 
-        if self.server.tunnel_provider:
-            self.server.ensure_tunnel()  # liga o túnel agora (se estava desligado) e espera a URL
+        if self.server.tunnel_provider and not self.server.ensure_tunnel():
+            target_path.unlink(missing_ok=True)
+            self.server.maybe_stop_tunnel()
+            self._send_error_json(HTTPStatus.SERVICE_UNAVAILABLE, "Não consegui publicar a imagem.")
+            return
 
         image_url = f"{self._resolve_base_url()}/media/{filename}"
+        is_local = not publish or is_local_url(image_url)
         self._send_json(
             HTTPStatus.CREATED,
             {
@@ -549,9 +562,9 @@ class ReverseSearchHandler(BaseHTTPRequestHandler):
                 "mime_type": mime_type,
                 "size_bytes": len(image_bytes),
                 "image_url": image_url,
-                "is_local": is_local_url(image_url),
+                "is_local": is_local,
                 "expires_in_seconds": self.server.config.ttl_seconds,
-                "engines": build_engines(image_url),
+                "engines": [] if is_local else build_engines(image_url),
             },
         )
 
@@ -645,17 +658,24 @@ def build_tunnel_command(provider: str, port: int) -> list[str]:
             "serveo.net",
         ]
     if provider == "cloudflared":
-        return ["cloudflared", "tunnel", "--url", f"http://localhost:{port}"]
+        return ["cloudflared", "tunnel", "--no-autoupdate", "--url", f"http://localhost:{port}"]
     raise ValueError(f"Provedor de túnel desconhecido: {provider}")
 
+
+CLOUDFLARED_VERSION = "2026.12.0"
+CLOUDFLARED_SHA256 = {
+    "cloudflared-linux-amd64": "55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef",
+    "cloudflared-linux-arm64": "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373",
+    "cloudflared-linux-armhf": "d69bf75407afdd5af9dc07404c84cf3eaceb5d5ce6f2c50282608bdfb070fe60",
+}
 
 CLOUDFLARED_ARCH_MAP: dict[str, str] = {
     "x86_64": "cloudflared-linux-amd64",
     "amd64": "cloudflared-linux-amd64",
     "aarch64": "cloudflared-linux-arm64",
     "arm64": "cloudflared-linux-arm64",
-    "armv7l": "cloudflared-linux-arm",
-    "armhf": "cloudflared-linux-arm",
+    "armv7l": "cloudflared-linux-armhf",
+    "armhf": "cloudflared-linux-armhf",
 }
 
 
@@ -679,22 +699,30 @@ def ensure_cloudflared(bin_dir: Path | None = None) -> str:
 
     target_dir = bin_dir or (BASE_DIR / "bin")
     local_bin = target_dir / "cloudflared"
-    if local_bin.is_file() and os.access(local_bin, os.X_OK):
-        return str(local_bin)
-
     asset = cloudflared_asset_name()
-    url = f"https://github.com/cloudflare/cloudflared/releases/latest/download/{asset}"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    tmp_path = target_dir / "cloudflared.tmp"
+    checksum = CLOUDFLARED_SHA256[asset]
+    if local_bin.is_file() and os.access(local_bin, os.X_OK):
+        with local_bin.open("rb") as file:
+            if hashlib.file_digest(file, "sha256").hexdigest() == checksum:
+                return str(local_bin)
 
+    url = f"https://github.com/cloudflare/cloudflared/releases/download/{CLOUDFLARED_VERSION}/{asset}"
+    target_dir.mkdir(parents=True, exist_ok=True)
     print(f"Baixando cloudflared ({asset}) para {local_bin}...")
     try:
-        with urlopen(url, timeout=60) as resp, tmp_path.open("wb") as out:
-            shutil.copyfileobj(resp, out)
-        tmp_path.chmod(0o755)
-        tmp_path.replace(local_bin)
-    except Exception as exc:
-        tmp_path.unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w+b", dir=target_dir, delete=False) as out:
+            tmp_path = Path(out.name)
+            try:
+                with urlopen(url, timeout=60) as resp:
+                    shutil.copyfileobj(resp, out)
+                out.seek(0)
+                if hashlib.file_digest(out, "sha256").hexdigest() != checksum:
+                    raise ValueError("Checksum SHA-256 divergente")
+                tmp_path.chmod(0o755)
+                tmp_path.replace(local_bin)
+            finally:
+                tmp_path.unlink(missing_ok=True)
+    except (OSError, ValueError) as exc:
         raise RuntimeError(f"Falha ao baixar cloudflared de {url}: {exc}") from exc
 
     return str(local_bin)

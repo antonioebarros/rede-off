@@ -44,6 +44,7 @@
       <div class="hero-main">
         <div class="hero-kicker">
           {% if cat.hidden %}<span class="lockmark">[oculto]</span> · {% endif %}
+          {% if cat.temp %}<span class="tempmark">[temporária]</span> · {% endif %}
           <span>{{ total_v }} {{ 'AULAS' if is_course else 'VÍDEOS' }}</span>
           <span class="js-hero-dur"></span>
         </div>
@@ -121,7 +122,7 @@
 {% else %}
 <header class="cat-head-simple">
   <div>
-    <h1 class="title">{% if cat.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{{ cat_data.display_name or cat.name }}</h1>
+    <h1 class="title">{% if cat.hidden %}<span class="lockmark" title="Oculto">[oculto]</span> {% endif %}{% if cat.temp %}<span class="tempmark" title="Pasta temporária">[temporária]</span> {% endif %}{{ cat_data.display_name or cat.name }}</h1>
     <p class="sub">
       <span>{{ total_v }} vídeo{{ '' if total_v == 1 else 's' }}</span>
       {% if cat.children %}<span>{{ cat.children|length }} subcategoria{{ '' if cat.children|length == 1 else 's' }}</span>{% endif %}

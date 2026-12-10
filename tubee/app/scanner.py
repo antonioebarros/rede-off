@@ -49,6 +49,8 @@ class Video:
     subtitles: list[Subtitle] = field(default_factory=list)
     size_bytes: int = 0
     ext: str = ""
+    temp: bool = False
+    private: bool = False
 
 
 @dataclass
@@ -59,6 +61,7 @@ class Category:
     videos: list[Video] = field(default_factory=list)
     children: list["Category"] = field(default_factory=list)
     hidden: bool = False  # marcada com .oculto (só existe na visão do cofre aberto)
+    temp: bool = False    # vinda da pasta temporária/criptografada extra
     grid_path: Path | None = None
     banner_path: Path | None = None
     total_size_bytes: int = 0
@@ -88,8 +91,9 @@ _BANNER_NAMES = ("banner", "backdrop", "fanart")
 
 
 class Library:
-    def __init__(self, root: Path, include_hidden: bool = False):
+    def __init__(self, root: Path, include_hidden: bool = False, extra_root: Path | None = None):
         self.root = root
+        self.extra_root = extra_root
         self.include_hidden = include_hidden
         self._lock = threading.Lock()
         self._loaded_at = 0.0
@@ -98,7 +102,11 @@ class Library:
         self.videos: dict[str, Video] = {}
         self.subtitles: dict[str, Subtitle] = {}
 
-    def _scan(self, folder: Path, cat: Category, cats: dict, vids: dict, subs: dict) -> None:
+    def _scan(
+        self, folder: Path, cat: Category, cats: dict, vids: dict, subs: dict,
+        base_root: Path | None = None, temp: bool = False,
+    ) -> None:
+        base = base_root or self.root
         try:
             entries = sorted(folder.iterdir(), key=lambda p: natural_key(p.name))
         except OSError:
@@ -108,17 +116,18 @@ class Library:
         banner_candidates: dict[str, Path] = {}
         total_size = 0
         for p in entries:
-            if p.name.startswith("."):
+            if p.name.startswith(".") or p.is_symlink():
                 continue
-            rel = p.relative_to(self.root).as_posix()
+            rel = p.relative_to(base).as_posix()
+            rel_id = f"@extra/{rel}" if temp else rel
             if p.is_dir():
                 marked = (p / config.HIDDEN_MARKER).exists()
                 if marked and not self.include_hidden:
                     continue  # pasta oculta: nem entra no índice
-                child = Category(make_id("d", rel), p.name, cat.id, hidden=cat.hidden or marked)
+                child = Category(make_id("d", rel_id), p.name, cat.id, hidden=cat.hidden or marked, temp=temp)
                 cats[child.id] = child
                 cat.children.append(child)
-                self._scan(p, child, cats, vids, subs)
+                self._scan(p, child, cats, vids, subs, base, temp)
                 total_size += child.total_size_bytes
             elif p.is_file():
                 suf = p.suffix.lower()
@@ -128,12 +137,14 @@ class Library:
                     except OSError:
                         size_bytes = 0
                     video = Video(
-                        make_id("f", rel),
+                        make_id("f", rel_id),
                         p.stem,
                         p,
                         cat.id,
                         size_bytes=size_bytes,
                         ext=suf.lstrip(".").upper(),
+                        temp=temp,
+                        private=cat.hidden or temp,
                     )
                     cat.videos.append(video)
                     vids[video.id] = video
@@ -155,17 +166,20 @@ class Library:
             if name in banner_candidates:
                 cat.banner_path = banner_candidates[name]
                 break
-        cat.total_size_bytes = total_size
+        cat.total_size_bytes += total_size
 
         # legendas que ficam na mesma pasta, com o mesmo nome do vídeo
         for video in cat.videos:
+            if video.temp != temp:
+                continue
             for sub_path in sub_files:
                 tag = subtitles.tag_for(video.path.stem, sub_path.stem)
                 if tag is None:
                     continue
                 lang, label = subtitles.describe(tag)
-                rel = sub_path.relative_to(self.root).as_posix()
-                sub = Subtitle(make_id("s", rel), lang, label, sub_path)
+                rel = sub_path.relative_to(base).as_posix()
+                rel_id = f"@extra/{rel}" if temp else rel
+                sub = Subtitle(make_id("s", rel_id), lang, label, sub_path)
                 video.subtitles.append(sub)
                 subs[sub.id] = sub
 
@@ -177,7 +191,9 @@ class Library:
             cats: dict[str, Category] = {"root": root_cat}
             vids: dict[str, Video] = {}
             subs: dict[str, Subtitle] = {}
-            self._scan(self.root, root_cat, cats, vids, subs)
+            self._scan(self.root, root_cat, cats, vids, subs, self.root, False)
+            if self.extra_root and self.extra_root.is_dir():
+                self._scan(self.extra_root, root_cat, cats, vids, subs, self.extra_root, True)
             self.root_cat, self.categories, self.videos = root_cat, cats, vids
             self.subtitles = subs
             self._loaded_at = time.time()

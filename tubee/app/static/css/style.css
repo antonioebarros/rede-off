@@ -96,6 +96,8 @@ pre { margin: 12px 0; padding: 12px 14px; overflow-x: auto; background: #08090c;
 .empty-state { max-width: 62ch; }
 .empty-state .title { margin-bottom: 12px; }
 .lockmark { font-size: .8em; font-weight: 400; color: var(--gold); }
+.tempmark { font-size: .78em; font-weight: 600; color: #56d28b; }
+.badge-temp { background: rgba(15, 17, 19, .85); color: #56d28b; border: 1px solid #56d28b; }
 
 .block + .block { margin-top: 30px; }
 .block-title { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px; font-size: .95rem; font-weight: 500; color: var(--muted); }

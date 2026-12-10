@@ -2,12 +2,14 @@ package off.rede.pirata
 
 import android.content.Context
 import android.net.Uri
+import android.security.NetworkSecurityPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.Dns
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -16,6 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.Inet4Address
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class ServerState(val open: Boolean, val scanning: Boolean)
@@ -37,9 +40,12 @@ data class PlaylistDetail(val id: Int, val name: String, val tracks: List<TrackI
 data class SearchResult(val artists: List<ArtistItem>, val albums: List<AlbumItem>, val tracks: List<TrackItem>)
 
 object PirataHttp {
-    private val cookieStore = HashMap<String, List<Cookie>>()
+    private val cookieStore = ConcurrentHashMap<String, List<Cookie>>()
+
+    private fun origin(url: HttpUrl) = "${url.scheme}://${url.host}:${url.port}"
 
     val client: OkHttpClient = OkHttpClient.Builder()
+        .followSslRedirects(false)
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .dns(object : Dns {
@@ -48,17 +54,22 @@ object PirataHttp {
         })
         .cookieJar(object : CookieJar {
             override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-                val cur = cookieStore[url.host]?.toMutableList() ?: mutableListOf()
-                for (c in cookies) {
-                    cur.removeAll { it.name == c.name }
-                    if (c.value.isNotEmpty()) cur.add(c)
+                val now = System.currentTimeMillis()
+                cookieStore.compute(origin(url)) { _, previous ->
+                    val updated = previous.orEmpty().filter { it.expiresAt > now }.toMutableList()
+                    for (cookie in cookies) {
+                        updated.removeAll {
+                            it.name == cookie.name && it.path == cookie.path && it.domain == cookie.domain
+                        }
+                        if (cookie.expiresAt > now && cookie.value.isNotEmpty()) updated.add(cookie)
+                    }
+                    updated.ifEmpty { null }
                 }
-                cookieStore[url.host] = cur
             }
 
             override fun loadForRequest(url: HttpUrl): List<Cookie> {
                 val now = System.currentTimeMillis()
-                return cookieStore[url.host]?.filter { it.expiresAt >= now } ?: emptyList()
+                return cookieStore[origin(url)]?.filter { it.expiresAt >= now && it.matches(url) } ?: emptyList()
             }
         })
         .build()
@@ -71,13 +82,27 @@ object PirataHttp {
 class PirataApi(context: Context) {
     private val prefs = context.getSharedPreferences("pirata_prefs", Context.MODE_PRIVATE)
 
-    var baseUrl: String
-        get() = prefs.getString("base_url", "http://pirata.lab") ?: "http://pirata.lab"
-        set(value) {
-            val clean = value.trim().trimEnd('/')
-            val normalized = if (clean.startsWith("http://") || clean.startsWith("https://")) clean else "http://$clean"
-            prefs.edit().putString("base_url", normalized).apply()
-        }
+    val baseUrl: String
+        get() = serverUrl(prefs.getString("base_url", null).orEmpty()) ?: "http://pirata.lab"
+
+    fun setServer(value: String): Boolean {
+        val url = serverUrl(value) ?: return false
+        PirataHttp.clearCookies()
+        prefs.edit().putString("base_url", url).apply()
+        return true
+    }
+
+    private fun serverUrl(value: String): String? {
+        val address = value.trim()
+        val url = (if ("://" in address) address else "http://$address").toHttpUrlOrNull()
+            ?: return null
+        if (url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            url.encodedPath != "/" || url.query != null || url.fragment != null
+        ) return null
+        val policy = NetworkSecurityPolicy.getInstance()
+        if (!url.isHttps && !policy.isCleartextTrafficPermitted(url.host)) return null
+        return url.toString().trimEnd('/')
+    }
 
     fun coverUrl(kind: String, id: String): String =
         "$baseUrl/api/cover/${Uri.encode(kind)}/${Uri.encode(id)}"

@@ -49,6 +49,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.async
@@ -129,6 +130,10 @@ class MainActivity : ComponentActivity() {
         val imageLoader = ImageLoader.Builder(this)
             .okHttpClient(PirataHttp.client)
             .build()
+        val vaultImageLoader = imageLoader.newBuilder()
+            .memoryCachePolicy(CachePolicy.DISABLED)
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .build()
 
         val prefs = getSharedPreferences("pirata_prefs", Context.MODE_PRIVATE)
 
@@ -180,7 +185,8 @@ class MainActivity : ComponentActivity() {
 
                     PirataApp(
                         api = api,
-                        imageLoader = imageLoader,
+                        publicImages = imageLoader,
+                        vaultImages = vaultImageLoader,
                         controller = controller,
                         winampTheme = winampTheme,
                         onToggleTheme = {
@@ -198,7 +204,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PirataApp(
     api: PirataApi,
-    imageLoader: ImageLoader,
+    publicImages: ImageLoader,
+    vaultImages: ImageLoader,
     controller: MediaController?,
     winampTheme: Boolean,
     onToggleTheme: () -> Unit,
@@ -207,6 +214,7 @@ private fun PirataApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var vaultOpen by remember { mutableStateOf(false) }
+    val imageLoader = if (vaultOpen) vaultImages else publicImages
     var showServerDialog by remember { mutableStateOf(false) }
     var showVaultDialog by remember { mutableStateOf(false) }
     var showListSheet by remember { mutableStateOf(false) }
@@ -894,6 +902,7 @@ private fun PirataApp(
     // Diálogo: Servidor
     if (showServerDialog) {
         var urlText by remember { mutableStateOf(api.baseUrl) }
+        var invalidUrl by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showServerDialog = false },
             containerColor = SurfaceSoft,
@@ -901,17 +910,27 @@ private fun PirataApp(
             text = {
                 OutlinedTextField(
                     value = urlText,
-                    onValueChange = { urlText = it },
-                    label = { Text("Endereço (ex: http://192.168.1.10:8090)") },
+                    onValueChange = {
+                        urlText = it
+                        invalidUrl = false
+                    },
+                    isError = invalidUrl,
+                    supportingText = if (invalidUrl) {
+                        { Text("Use o endereço da VPN ou um endereço HTTPS sem caminho.") }
+                    } else null,
+                    label = { Text("Endereço (ex: http://pirata.lab)") },
                     singleLine = true,
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        api.baseUrl = urlText
-                        showServerDialog = false
-                        loadInitial()
+                        if (api.setServer(urlText)) {
+                            showServerDialog = false
+                            loadInitial()
+                        } else {
+                            invalidUrl = true
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = CyanInk),
                 ) { Text("Salvar") }
@@ -966,6 +985,7 @@ private fun ListRow(
     imageLoader: ImageLoader,
     onClick: () -> Unit,
 ) {
+    var coverFailed by remember(coverUrl, imageLoader) { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -974,21 +994,32 @@ private fun ListRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (coverUrl != null) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(coverUrl).crossfade(true).build(),
-                imageLoader = imageLoader,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
+            Box(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(SurfaceSoft),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(title.firstOrNull()?.uppercase() ?: "♫", color = Cyan)
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current).data(coverUrl).crossfade(true).build(),
+                    imageLoader = imageLoader,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    onSuccess = { coverFailed = false },
+                    onError = { coverFailed = true },
+                )
+            }
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(title, color = TextMain, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(sub, color = TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (coverFailed) {
+                Text("Capa indisponível", color = TextDim, fontSize = 12.sp)
+            }
         }
     }
     HorizontalDivider(color = Hairline)

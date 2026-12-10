@@ -4,7 +4,17 @@ const IC={play:'<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',pause:
 const st={q:[],i:-1,sh:false,rp:"off",h:[]};let cur=[],tok=0,seeking=false,errs=0;
 const api=p=>fetch(p).then(r=>{if(!r.ok)throw{s:r.status};return r.json()},()=>{throw{s:0}});
 const hue=s=>[...s].reduce((a,c)=>(a*31+c.charCodeAt(0))%360,7);
-const cov=(k,id,n,has)=>has?`<img src="/api/cover/${k}/${id}" loading="lazy" alt="">`:`<div class="ph" style="--h:${hue(n)}">${E((n[0]||"?").toUpperCase())}</div>`;
+function cov(k,id,n,has,showIssue=false){
+ const fallback=`<div class="ph" style="--h:${hue(n)}" aria-hidden="true">${E((n[0]||"?").toUpperCase())}</div>`;
+ if(!has)return fallback;
+ return `<div class="cover">${fallback}<img src="/api/cover/${k}/${id}" loading="lazy" alt="" data-cover>${showIssue?'<small class="cover-issue" hidden>Capa indisponível</small>':""}</div>`;
+}
+document.addEventListener("error",event=>{
+ const img=event.target;
+ if(!img.matches?.("img[data-cover]"))return;
+ img.hidden=true;
+ if(img.nextElementSibling)img.nextElementSibling.hidden=false;
+},true);
 const fmt=s=>{s=Math.floor(s||0);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
 const toast=m=>{const t=$("#toast");t.textContent=m;t.hidden=false;setTimeout(()=>t.hidden=true,3000)};
 $("#bp").innerHTML=IC.prev;$("#bn").innerHTML=IC.next;$("#bpl").innerHTML=IC.play;
@@ -64,15 +74,15 @@ if("mediaSession"in navigator){const m=navigator.mediaSession;m.setActionHandler
  m.setActionHandler("seekto",d=>au.currentTime=d.seekTime);try{m.setActionHandler("seekbackward",()=>skip(-10));m.setActionHandler("seekforward",()=>skip(10))}catch{}}
 
 /* telas */
-const grid=(xs,k,sub)=>`<div class="grid">${xs.map(x=>`<a class="it" href="#/${k}/${x.id}"><div class="art">${cov(k,x.id,x.name,x.cov)}</div><b>${E(x.name)}</b><span>${sub(x)}</span></a>`).join("")}</div>`;
+const grid=(xs,k,sub)=>`<div class="grid">${xs.map(x=>`<a class="it${x.temp?" temp":""}" href="#/${k}/${x.id}"><div class="art">${cov(k,x.id,x.name,x.cov,true)}${x.temp?`<em class="tbadge" title="Pasta temporária">temporária</em>`:""}</div><b>${E(x.name)}</b><span>${sub(x)}</span></a>`).join("")}</div>`;
 const cr=(...p)=>`<nav class="cr"><a href="#/">musica</a>${p.map(([h,n])=>" / "+(h?`<a href="${h}">${E(n)}</a>`:E(n))).join("")}</nav>`;
 const nf=n=>n+(n==1?" faixa":" faixas");
 const rows=(ts,pid)=>`<div class="tr">${ts.map((t,i)=>`<div class="r" data-t="${t.id}"><button data-a="pt" data-i="${i}"><i>${String(i+1).padStart(2,"0")}</i><span>${E(t.title)}</span><em>${E(t.ext.slice(1))}</em></button><button class="x" data-a="${pid?"rm":"add"}" data-id="${t.id}" aria-label="${pid?"Remover da playlist":"Adicionar à playlist"}">${pid?"×":"+"}</button></div>`).join("")}</div>`;
 async function home(){const a=await api("/api/artists");if(!a.length){const s=await api("/api/state").catch(()=>({}));if(s.scanning){setTimeout(()=>{if(!location.hash||location.hash==="#/")route()},3000);return`<div class="empty"><p>Lendo a biblioteca…</p><p>Na primeira vez isso pode levar alguns minutos.</p></div>`}return`<div class="empty"><p>Nenhuma música encontrada.</p><p>Cada artista precisa de uma pasta (artista/álbum/faixas). Arquivos soltos direto na pasta de músicas não aparecem.</p><button class="btn pri" data-a="rescan">atualizar biblioteca</button></div>`}
  return grid(a,"artist",x=>x.albums+(x.albums==1?" álbum":" álbuns")+(x.priv?" *":""))+`<p class="ft">${a.length} artistas <button class="btn" data-a="rescan">atualizar biblioteca</button></p>`}
-async function artist(id){const a=await api("/api/artists/"+id);return cr([0,a.name])+`<h1>${E(a.name)}</h1><br>`+grid(a.albums,"album",x=>nf(x.tracks)+(x.priv?" *":""))}
+async function artist(id){const a=await api("/api/artists/"+id);return cr([0,a.name])+`<h1>${E(a.name)}${a.temp?` <span class="tbadge">temporária</span>`:""}</h1><br>`+grid(a.albums,"album",x=>nf(x.tracks)+(x.priv?" *":""))}
 async function album(id){const b=await api("/api/albums/"+id);cur=b.tracks;
- return cr([`#/artist/${b.artist_id}`,b.artist],[0,b.name])+`<div class="ah"><div class="art">${cov("album",b.id,b.name,b.cov)}</div><div><h1>${E(b.name)}</h1><p><a href="#/artist/${b.artist_id}">${E(b.artist)}</a></p><p><button class="btn pri" data-a="pa">tocar</button> <button class="btn" data-a="pa" data-sh="1">aleatório</button> <button class="btn" data-a="addall">+ playlist</button></p></div></div>`+rows(b.tracks)}
+ return cr([`#/artist/${b.artist_id}`,b.artist],[0,b.name])+`<div class="ah"><div class="art">${cov("album",b.id,b.name,b.cov,true)}</div><div><h1>${E(b.name)}${b.temp?` <span class="tbadge">temporária</span>`:""}</h1><p><a href="#/artist/${b.artist_id}">${E(b.artist)}</a></p><p><button class="btn pri" data-a="pa">tocar</button> <button class="btn" data-a="pa" data-sh="1">aleatório</button> <button class="btn" data-a="addall">+ playlist</button></p></div></div>`+rows(b.tracks)}
 async function search(q){const r=await api("/api/search?q="+encodeURIComponent(q));cur=r.tracks;
  return `<h1>${E(q)}</h1>`+(r.artists.length?`<h2>artistas</h2>`+grid(r.artists,"artist",()=>""):"")+(r.albums.length?`<h2>álbuns</h2>`+grid(r.albums,"album",()=>""):"")+(r.tracks.length?`<h2>faixas</h2>`+rows(r.tracks):"")+(r.artists.length+r.albums.length+r.tracks.length?"":`<p class="empty">Nada encontrado.</p>`)}
 async function pls(){const a=await api("/api/playlists");return cr([0,"playlists"])+`<h1>playlists</h1><br>`+(a.length?`<div class="tr">${a.map(p=>`<div class="r"><a class="pa" href="#/playlist/${p.id}"><span>${E(p.name)}</span><em>${nf(p.n)}</em></a></div>`).join("")}</div>`:`<p class="empty">Nenhuma playlist ainda. Use o + ao lado de uma faixa.</p>`)+`<p class="ft"><button class="btn" data-a="newpl">nova playlist</button></p>`}
