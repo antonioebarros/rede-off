@@ -25,11 +25,13 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
 import vpn_backup
 import vault_admin
+import wiki_acervo
 from android_release import main as cmd_android
 from app_backup import DATABASES
 
@@ -681,6 +683,7 @@ ICON_PATHS = {
 HOME_TEMPLATE = """<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <title>Rede Off</title><style>@@STYLE@@</style></head>
 <body><div class="wrap">
 <header class="masthead">
@@ -766,13 +769,16 @@ def render_home(services, cfg):
             )
         else:
             icon = html.escape(s["icon"])
-        busca = html.escape(f"{s['name']} {s['description']}".lower(), quote=True)
+        descricao = s["description"]
+        if s.get("dir") == wiki_acervo.WIKI:
+            descricao += f" · {wiki_acervo.resumo(s['dir'])}"
+        busca = html.escape(f"{s['name']} {descricao}".lower(), quote=True)
         cards.append(
             f'<a class="card" data-id="{html.escape(s["id"])}" data-q="{busca}" href="{html.escape(url)}">'
             f'<div class="card-top"><span class="icon" aria-hidden="true">{icon}</span>'
             '<span class="st"><i aria-hidden="true"></i><b></b></span></div>'
             f'<div class="card-name"><h2>{html.escape(s["name"])}</h2><span aria-hidden="true">›</span></div>'
-            f'<p class="card-desc">{html.escape(s["description"])}</p></a>'
+            f'<p class="card-desc">{html.escape(descricao)}</p></a>'
         )
     body = "\n".join(cards) if cards else '<p class="empty">Nenhum serviço encontrado ainda.</p>'
     if cfg.get("vpn_bind") and cfg["bind"] in ("127.0.0.1", "localhost", "::1"):
@@ -833,6 +839,7 @@ def sync(services=None, quiet=False):
                           if s["id"] in {"tubee", "legal", "pirata", "teletransporte"} else ""),
         )
     (GEN_CONF / "default.conf").write_text(conf, encoding="utf-8")
+    shutil.copyfile(HERE / "gui" / "internet_off" / "internet-off.svg", GEN_HTML / "favicon.svg")
     (GEN_HTML / "index.html").write_text(render_home(services, cfg), encoding="utf-8")
     (GEN_HTML / "down.html").write_text(render_down(), encoding="utf-8")
     if cfg["vpn_bind"]:
@@ -875,19 +882,32 @@ def _extra_mount_env(service_dir: Path) -> dict[str, str]:
 
 
 def compose_in(service, *args):
-    return run(COMPOSE + ["-f", service["compose"], *args], cwd=service["dir"], env=_extra_mount_env(service["dir"]))
+    pasta = service["dir"]
+    env = _extra_mount_env(pasta)
+    if pasta == wiki_acervo.WIKI:
+        env.update(wiki_acervo.configuracao(pasta))
+    return run(COMPOSE + ["-f", service["compose"], *args], cwd=pasta, env=env)
 
 
 def container_snapshot(name):
     return out([ENGINE, "inspect", "--type", "container", "-f", "{{.Id}} {{.State.Status}}", name])
 
 
-def start_service(service, rebuild=False):
+def start_service(service, rebuild=False, no_cache=False):
     names = service["containers"]
+    wiki_url = None
+    if service.get("dir") == wiki_acervo.WIKI:
+        try:
+            wiki_acervo.arquivos(service["dir"])
+            wiki_url = wiki_acervo.url_local(service["dir"])
+        except (OSError, ValueError) as exc:
+            warn(str(exc))
+            return False
     previous = {}
     flags = []
     if rebuild:
-        if compose_in(service, "build") != 0:
+        build_flags = ["--no-cache"] if no_cache else []
+        if compose_in(service, "build", *build_flags) != 0:
             return False
         previous = {name: container_snapshot(name).partition(" ")[0] for name in names}
         flags = ["--no-build"]
@@ -905,6 +925,16 @@ def start_service(service, rebuild=False):
         if previous.get(name) == identifier:
             warn(f"O Compose manteve o container antigo '{name}' após a reconstrução.")
             return False
+    if wiki_url:
+        for _ in range(10):
+            if wiki_acervo.verificar_http(wiki_url):
+                ok(f"Wiki respondeu em {wiki_url}")
+                return True
+            if container_state("wiki") != "running":
+                break
+            time.sleep(0.5)
+        warn("O Kiwix não respondeu. Confira o arquivo ZIM e rode ./lab logs wiki.")
+        return False
     return True
 
 
@@ -927,15 +957,18 @@ def start_gateway():
 def cmd_up(args):
     need_engine()
     rebuild = "--build" in args
+    no_cache = "--no-cache" in args
+    if no_cache and not rebuild:
+        die("Use --no-cache com --build.")
     all_services = find_services()
-    services = pick(all_services, [arg for arg in args if arg != "--build"])
+    services = pick(all_services, [arg for arg in args if arg not in ("--build", "--no-cache")])
     if not all_services:
         warn("Nenhum serviço encontrado (nenhuma pasta com lab.json ao lado de 'lab').")
     ensure_network()
     failed = []
     for s in services:
         say(f"{B}Iniciando {s['name']}...{Z}")
-        if not start_service(s, rebuild):
+        if not start_service(s, rebuild, no_cache):
             failed.append(s)
             fail(f"{s['name']} não iniciou.")
             if s["setup"]:
@@ -2388,7 +2421,7 @@ def cmd_help(_args=None):
     say(f"""{B}lab{Z}: a central da sua internet off
 
   lab                 mostra o estado de tudo
-  lab up [--build] [NOME...]    liga (sem nome: liga tudo e o proxy)
+  lab up [--build [--no-cache]] [NOME...]    liga (sem nome: liga tudo e o proxy)
   lab down [NOME...]  desliga (sem nome: desliga tudo e o proxy)
   lab restart [NOME]  reinicia
   lab status          o mesmo que "lab" sem nada

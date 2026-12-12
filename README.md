@@ -42,6 +42,13 @@ Na pasta `lab/`:
 
 Também há uma interface gráfica disponível no aplicativo **`internet_`** (no menu do sistema).
 
+### Acervo offline do Wiki
+
+Configure `WIKI_DIR` em `wiki/.env` ou na tela **Pastas** do aplicativo. A pasta deve conter os arquivos `.zim`. O portal mostra a edição quando a data aparece no nome do arquivo e a ação **Ver edições do acervo** lista os nomes completos.
+
+- **Atualizar o servidor Kiwix.** Rode `./lab/lab update wiki` ou use a ação **Atualizar servidor Kiwix**.
+- **Atualizar os artigos.** Baixe o novo ZIM pelo catálogo do Kiwix, aguarde o download terminar e coloque o arquivo em `WIKI_DIR`. Mova a edição anterior para fora dessa pasta caso queira guardar uma cópia. Depois rode `./wiki/wiki.sh restart` para carregar o acervo.
+
 ---
 
 ## 🔄 Como Reconstruir Tudo Após Formatar o Computador

@@ -33,7 +33,7 @@ SERVICOS_PASTAS = [
         ("TELETRANSPORTE_DIR", "Pasta de recebidos", "Dados/teletransporte"),
     ]),
     ("wiki", "wiki_", [
-        ("WIKI_DIR", "Pasta dos arquivos .zim", "Dados/wikipedia"),
+        ("WIKI_DIR", "Pasta dos arquivos .zim", "./acervo"),
     ]),
 ]
 
