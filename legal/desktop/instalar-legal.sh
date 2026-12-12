@@ -17,6 +17,7 @@ for arquivo in app.py api_client.py main_window.py epub.py readers.py; do
     install -m 644 "$origem/$arquivo" "$dados/app/$arquivo"
 done
 install -m 644 "$origem/../../desktop/calma-grafite.qss" "$dados/app/calma-grafite.qss"
+install -m 644 "$origem/../icone.png" "$dados/app/icone.png"
 
 {
     printf '#!/usr/bin/env bash\n'
@@ -30,7 +31,7 @@ Type=Application
 Name=Lêgal
 Comment=Biblioteca e leitor de EPUB e PDF
 Exec="$atalho" %f
-Icon=accessories-dictionary
+Icon=$dados/app/icone.png
 StartupWMClass=legal-desktop
 Terminal=false
 Categories=Office;Viewer;

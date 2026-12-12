@@ -10,8 +10,6 @@ services:
       - label=disable
     volumes:
       - ./index.html:/usr/share/nginx/html/index.html:ro
-      - ./editor/editor-de-historias.html:/usr/share/nginx/html/editor/index.html:ro
-      - ./editor/editor-de-historias.html:/usr/share/nginx/html/editor/editor-de-historias.html:ro
       - ./lista/ver-depois.html:/usr/share/nginx/html/lista/index.html:ro
       - ./lista/ver-depois.html:/usr/share/nginx/html/lista/ver-depois.html:ro
       - ./otempo/index.html:/usr/share/nginx/html/otempo/index.html:ro

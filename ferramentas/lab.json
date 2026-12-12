@@ -1,7 +1,7 @@
 {
   "id": "ferramentas",
   "name": "Ferramentas",
-  "description": "Utilitários, foco e escrita",
+  "description": "Utilitários, foco e organização",
   "icon": "✦",
   "container": "ferramentas",
   "port": 80,

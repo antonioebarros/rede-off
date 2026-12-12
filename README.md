@@ -16,7 +16,7 @@ Projetado para rodar no computador e ser acessado pelo celular por um túnel pri
 | **Lêgal 📚** | Leitor e biblioteca de livros (EPUB / PDF) | `http://legal.localhost:8080/` | `http://legal.lab/` |
 | **Tubee 🎬** | Streaming de vídeos pessoais com cofre privado | `http://tubee.localhost:8080/` | `http://tubee.lab/` |
 | **Downloads ⬇** | Downloader local de mídias (yt-dlp) | `http://downloads.localhost:8080/` | `http://downloads.lab/` |
-| **Ferramentas ✦** | Editor de histórias estilo Word, clima offline e lista de tarefas | `http://ferramentas.localhost:8080/` | `http://ferramentas.lab/` |
+| **Ferramentas ✦** | Pomodoro, lista Ver Depois e pesquisa reversa de imagens | `http://ferramentas.localhost:8080/` | `http://ferramentas.lab/` |
 | **Salvos ★** | Páginas da web guardadas para leitura offline sem distrações | `http://salvos.localhost:8080/` | `http://salvos.lab/` |
 | **wiki_ 📖** | Wikipédia lusófona completa offline via Kiwix (com imagens) | `http://wiki.localhost:8080/` | `http://wiki.lab/` |
 

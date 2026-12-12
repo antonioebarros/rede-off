@@ -14,8 +14,12 @@ def main():
     app.setApplicationName("Lêgal")
     app.setOrganizationName("Rede Off")
     app.setDesktopFileName("legal-desktop")
-    app.setWindowIcon(QIcon.fromTheme("accessories-dictionary"))
     here = Path(__file__).resolve().parent
+    icon_file = here / "icone.png"
+    if not icon_file.is_file():
+        icon_file = here.parent / "icone.png"
+    icon = QIcon(str(icon_file))
+    app.setWindowIcon(icon if not icon.isNull() else QIcon.fromTheme("accessories-dictionary"))
     theme = here / "calma-grafite.qss"
     if not theme.is_file():
         theme = here.parents[1] / "desktop/calma-grafite.qss"
