@@ -18,6 +18,17 @@
   const paint = (el) => el.style.setProperty("--p", (el.value / (parseFloat(el.max) || 1)) * 100 + "%");
   const showNotice = (msg) => { notice.textContent = msg; notice.hidden = false; };
 
+  function syncVideoAspect() {
+    const { videoWidth: width, videoHeight: height } = video;
+    const portrait = width > 0 && width < height;
+    frame.classList.toggle("is-portrait", portrait);
+    if (portrait) frame.style.setProperty("--video-aspect", width / height);
+    else frame.style.removeProperty("--video-aspect");
+  }
+  for (const event of ["loadedmetadata", "resize", "emptied"]) {
+    video.addEventListener(event, syncVideoAspect);
+  }
+
   // --- carregar o vídeo (MKV pode precisar de remux antes) ------------------
   function load() {
     notice.hidden = true;

@@ -25,7 +25,8 @@ from PySide6.QtWidgets import (
 )
 
 from api_client import PirataClient, PirataError
-from audio_engine import MpvAudioEngine, WaveformBars
+from audio_engine import MpvAudioEngine
+from audio_visualizer import WaveformBars
 
 ICON_PATH = Path(__file__).resolve().parent.parent / "app" / "static" / "icons" / "icon-512.png"
 
@@ -302,6 +303,15 @@ QListWidget::item:selected {
 """
 
 
+THEMES = {
+    "pirata": ("◐", "Padrão", PIRATA_QSS, "#2bb8c6"),
+    "winamp": ("◈", "Winamp", WINAMP_QSS, "#00e800"),
+}
+_grafite_style = Path(__file__).resolve().parents[2] / "desktop" / "calma-grafite.qss"
+if _grafite_style.is_file():
+    THEMES["grafite"] = ("◧", "Calma Grafite", _grafite_style.read_text(encoding="utf-8"), "#a6b8c5")
+
+
 def _fmt_time(sec: float) -> str:
     s = max(0, int(sec))
     m, s = divmod(s, 60)
@@ -332,7 +342,7 @@ class MainWindow(QMainWindow):
         self.client = client
         self._settings = QSettings("rede-off", "radio-pirata")
         self._theme = str(self._settings.value("theme", "pirata"))
-        if self._theme not in ("pirata", "winamp"):
+        if self._theme not in THEMES:
             self._theme = "pirata"
         self.setWindowTitle("Rádio Pirata")
         self.resize(920, 680)
@@ -343,9 +353,7 @@ class MainWindow(QMainWindow):
         self.engine.position_changed.connect(self._on_pos)
         self.engine.paused_changed.connect(self._on_paused)
         self.engine.eof_reached.connect(self._on_eof)
-        self.engine.playback_failed.connect(
-            lambda: self.statusBar().showMessage("Não foi possível reproduzir esta faixa.", 6000)
-        )
+        self.engine.playback_failed.connect(self._on_playback_failed)
 
         self._queue: list[dict] = []
         self._queue_idx = -1
@@ -404,7 +412,6 @@ class MainWindow(QMainWindow):
         self.btn_vault.clicked.connect(self._toggle_vault)
 
         self.btn_theme = QPushButton("◐")
-        self.btn_theme.setToolTip("Alternar tema (Padrão / Winamp)")
         self.btn_theme.clicked.connect(self._toggle_theme)
 
         top_row.addWidget(self.btn_toggle_list)
@@ -423,7 +430,7 @@ class MainWindow(QMainWindow):
         )
         pl.addWidget(self.lbl_cover, alignment=Qt.AlignmentFlag.AlignHCenter)
 
-        self.wave = WaveformBars(count=34)
+        self.wave = WaveformBars(count=34, read_level=self.engine.audio_level)
         pl.addWidget(self.wave)
 
         self.lbl_title = QLabel("Nenhuma faixa tocando")
@@ -1004,6 +1011,7 @@ class MainWindow(QMainWindow):
             self.engine.play_url(local_path)
         else:
             self.engine.play_url(self.client.stream_url(tr["id"]), self.client.cookie_header())
+        self.wave.set_playing(True)
 
     def play_next(self) -> None:
         if not self._queue:
@@ -1027,28 +1035,51 @@ class MainWindow(QMainWindow):
             self._play_index(len(self._queue) - 1)
 
     def _on_eof(self) -> None:
+        self.wave.set_playing(False)
         if self._repeat == 2 and self._queue_idx >= 0:
             self._play_index(self._queue_idx)
         else:
             self.play_next()
 
+    def _on_playback_failed(self) -> None:
+        self.wave.set_playing(False)
+        self.statusBar().showMessage("Não foi possível reproduzir esta faixa.", 6000)
+
     def _toggle_theme(self) -> None:
-        self._theme = "winamp" if self._theme == "pirata" else "pirata"
+        themes = list(THEMES)
+        self._theme = themes[(themes.index(self._theme) + 1) % len(themes)]
         self._settings.setValue("theme", self._theme)
         self._apply_theme()
 
     def _apply_theme(self) -> None:
-        winamp = self._theme == "winamp"
-        self.setStyleSheet(WINAMP_QSS if winamp else PIRATA_QSS)
-        self.wave.set_winamp_mode(winamp)
-        if winamp:
-            self.btn_theme.setText("◈")
-            self.btn_theme.setToolTip("Tema: Winamp (clique para voltar ao padrão)")
-            if self.lbl_cover.pixmap() is None:
-                self.lbl_cover.setStyleSheet(
-                    "background: #000000; color: #00e800; font-size: 64px; font-weight: 700; "
-                    "border: 1px solid #454b66; border-radius: 3px;"
-                )
+        icon, label, qss, _ = THEMES[self._theme]
+        self.setStyleSheet(qss)
+        self.btn_theme.setText(icon)
+        self.btn_theme.setToolTip(f"Tema: {label} (clique para trocar)")
+        self.wave.set_theme(self._theme)
+        self._update_repeat_style()
+        if self._theme == "grafite":
+            self.lbl_cover.setStyleSheet(
+                "background: #1a1c1d; color: #8d9ca7; font-size: 64px; font-weight: 700; "
+                "border: 1px solid #414446; border-radius: 5px;"
+            )
+            self.lbl_title.setStyleSheet(
+                "background: #191b1c; color: #e1e3e3; font-size: 16px; font-weight: 700; "
+                "padding: 6px 10px; border: 1px solid #44484a; border-radius: 4px;"
+            )
+            self.lbl_artist.setStyleSheet("color: #c3ccd2; font-size: 13px; font-weight: 600;")
+            self.lbl_album.setStyleSheet("color: #aeb7bd; font-size: 12px;")
+            clock_style = ("background: #191b1c; color: #c6d2db; font-size: 12px; "
+                           "padding: 2px 5px; border: 1px solid #45484a; border-radius: 3px;")
+            self.lbl_pos.setStyleSheet(clock_style)
+            self.lbl_dur.setStyleSheet(clock_style)
+            self.lbl_lib_title.setStyleSheet("color: #bdc7ce; font-weight: 700;")
+            self.lbl_pl_title.setStyleSheet("color: #bdc7ce; font-weight: 700;")
+        elif self._theme == "winamp":
+            self.lbl_cover.setStyleSheet(
+                "background: #000000; color: #00e800; font-size: 64px; font-weight: 700; "
+                "border: 1px solid #454b66; border-radius: 3px;"
+            )
             self.lbl_title.setStyleSheet(
                 "background: #000000; color: #00e800; font-size: 16px; font-weight: 700; "
                 "padding: 6px 10px; border: 1px solid #454b66; border-radius: 2px;"
@@ -1065,15 +1096,10 @@ class MainWindow(QMainWindow):
             )
             self.lbl_lib_title.setStyleSheet("color: #e8c448; font-weight: 700; font-size: 13px;")
             self.lbl_pl_title.setStyleSheet("color: #e8c448; font-weight: 700; font-size: 13px;")
-            if self._repeat:
-                self.btn_repeat.setStyleSheet("border-color: #00e800; color: #00e800;")
         else:
-            self.btn_theme.setText("◐")
-            self.btn_theme.setToolTip("Tema: Padrão (clique para ativar estilo Winamp)")
-            if self.lbl_cover.pixmap() is None:
-                self.lbl_cover.setStyleSheet(
-                    "background: #1d2024; color: #2bb8c6; font-size: 64px; font-weight: 700; border-radius: 10px;"
-                )
+            self.lbl_cover.setStyleSheet(
+                "background: #1d2024; color: #2bb8c6; font-size: 64px; font-weight: 700; border-radius: 10px;"
+            )
             self.lbl_title.setStyleSheet("background: transparent; font-size: 18px; font-weight: 700;")
             self.lbl_artist.setStyleSheet("background: transparent; color: #8b929a; font-size: 13px;")
             self.lbl_album.setStyleSheet("background: transparent; color: #8b929a; font-size: 12px;")
@@ -1081,8 +1107,6 @@ class MainWindow(QMainWindow):
             self.lbl_dur.setStyleSheet("background: transparent; color: #8b929a; font-size: 11px;")
             self.lbl_lib_title.setStyleSheet("color: #2bb8c6; font-weight: 700; font-size: 13px;")
             self.lbl_pl_title.setStyleSheet("color: #2bb8c6; font-weight: 700; font-size: 13px;")
-            if self._repeat:
-                self.btn_repeat.setStyleSheet("border-color: #2bb8c6; color: #2bb8c6;")
 
     def _toggle_shuffle(self) -> None:
         self._shuffle = self.btn_shuffle.isChecked()
@@ -1091,8 +1115,11 @@ class MainWindow(QMainWindow):
         self._repeat = (self._repeat + 1) % 3
         labels = ["repetir", "repetir ∞", "repetir 1"]
         self.btn_repeat.setText(labels[self._repeat])
+        self._update_repeat_style()
+
+    def _update_repeat_style(self) -> None:
         if self._repeat:
-            cor = "#00e800" if self._theme == "winamp" else "#2bb8c6"
+            cor = THEMES[self._theme][3]
             self.btn_repeat.setStyleSheet(f"border-color: {cor}; color: {cor};")
         else:
             self.btn_repeat.setStyleSheet("")
@@ -1122,7 +1149,7 @@ class MainWindow(QMainWindow):
 
     def _on_paused(self, paused: bool) -> None:
         self.btn_play.setText("▶" if paused else "⏸")
-        self.wave.set_playing(not paused)
+        self.wave.set_playing(not paused and self._queue_idx >= 0)
 
     def closeEvent(self, event) -> None:
         self.engine.shutdown()

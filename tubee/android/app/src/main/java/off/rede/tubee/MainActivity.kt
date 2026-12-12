@@ -1,13 +1,18 @@
 package off.rede.tubee
 
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +21,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,6 +33,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -40,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -52,15 +60,30 @@ import coil.request.ImageRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val BgDark = Color(0xFF12151B)
-private val CardBg = Color(0xFF181C24)
-private val HoverBg = Color(0xFF1C212B)
-private val Hairline = Color(0xFF1E232C)
-private val Gold = Color(0xFFDCAE35)
-private val GoldHi = Color(0xFFEFC858)
-private val GoldInk = Color(0xFF171205)
-private val TextMain = Color(0xFFE2E6ED)
-private val TextDim = Color(0xFF8B929A)
+private data class TubeePalette(
+    val background: Color, val card: Color, val hover: Color, val border: Color,
+    val accent: Color, val highlight: Color, val ink: Color, val text: Color, val dim: Color,
+)
+
+private val DefaultPalette = TubeePalette(
+    Color(0xFF12151B), Color(0xFF181C24), Color(0xFF1C212B), Color(0xFF1E232C),
+    Color(0xFFDCAE35), Color(0xFFEFC858), Color(0xFF171205), Color(0xFFE2E6ED), Color(0xFF8B929A),
+)
+private val GraphitePalette = TubeePalette(
+    Color(0xFF1A1C1D), Color(0xFF242627), Color(0xFF303942), Color(0xFF45484A),
+    Color(0xFFA6B8C5), Color(0xFFD1DBE2), Color(0xFF171B1E), Color(0xFFE1E3E3), Color(0xFFAEB7BD),
+)
+private val LocalPalette = staticCompositionLocalOf { DefaultPalette }
+
+private val BgDark: Color @Composable get() = LocalPalette.current.background
+private val CardBg: Color @Composable get() = LocalPalette.current.card
+private val HoverBg: Color @Composable get() = LocalPalette.current.hover
+private val Hairline: Color @Composable get() = LocalPalette.current.border
+private val Gold: Color @Composable get() = LocalPalette.current.accent
+private val GoldHi: Color @Composable get() = LocalPalette.current.highlight
+private val GoldInk: Color @Composable get() = LocalPalette.current.ink
+private val TextMain: Color @Composable get() = LocalPalette.current.text
+private val TextDim: Color @Composable get() = LocalPalette.current.dim
 
 private fun fmtSec(seconds: Double): String {
     val total = seconds.toLong().coerceAtLeast(0L)
@@ -72,6 +95,7 @@ private fun fmtSec(seconds: Double): String {
 
 sealed class NavRoute {
     data object Home : NavRoute()
+    data object Local : NavRoute()
     data class Category(val id: String) : NavRoute()
     data class Search(val query: String) : NavRoute()
     data class Watch(val videoId: String) : NavRoute()
@@ -83,6 +107,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val api = TubeeApi(this)
+        val prefs = getSharedPreferences("tubee_prefs", Context.MODE_PRIVATE)
         val publicImages = ImageLoader.Builder(this)
             .okHttpClient(TubeeHttp.publicImageClient)
             .build()
@@ -93,29 +118,40 @@ class MainActivity : ComponentActivity() {
             .build()
 
         setContent {
+            var graphite by remember { mutableStateOf(prefs.getBoolean("grafite_theme", false)) }
+            val palette = if (graphite) GraphitePalette else DefaultPalette
             DisposableEffect(Unit) {
                 onDispose {
                     publicImages.shutdown()
                     vaultImages.shutdown()
                 }
             }
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Gold,
-                    background = BgDark,
-                    surface = CardBg,
-                    onBackground = TextMain,
-                    onSurface = TextMain,
-                )
-            ) {
-                TubeeApp(api, publicImages, vaultImages)
+            CompositionLocalProvider(LocalPalette provides palette) {
+                MaterialTheme(
+                    colorScheme = darkColorScheme(
+                        primary = palette.accent,
+                        onPrimary = palette.ink,
+                        background = palette.background,
+                        surface = palette.card,
+                        onBackground = palette.text,
+                        onSurface = palette.text,
+                    )
+                ) {
+                    TubeeApp(api, publicImages, vaultImages, graphite) {
+                        graphite = !graphite
+                        prefs.edit().putBoolean("grafite_theme", graphite).apply()
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: ImageLoader) {
+private fun TubeeApp(
+    api: TubeeApi, publicImages: ImageLoader, vaultImages: ImageLoader,
+    graphite: Boolean, onToggleTheme: () -> Unit,
+) {
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
@@ -132,7 +168,10 @@ private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: Imag
     var homeData by remember { mutableStateOf<HomeData?>(null) }
     var catData by remember { mutableStateOf<CategoryData?>(null) }
     var currentVideo by remember { mutableStateOf<VideoDetail?>(null) }
+    var localQueue by remember { mutableStateOf<List<LocalVideo>>(emptyList()) }
+    val inLocalMode = currentRoute == NavRoute.Local || currentVideo?.localUri != null
     var loading by remember { mutableStateOf(false) }
+    var navigationRequest by remember { mutableLongStateOf(0L) }
     var offlineMsg by remember { mutableStateOf<String?>(null) }
 
     var vaultConfigured by remember { mutableStateOf(false) }
@@ -140,6 +179,7 @@ private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: Imag
     val imageLoader = if (vaultOpen) vaultImages else publicImages
     var showVaultDialog by remember { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -159,53 +199,76 @@ private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: Imag
         if (fs) {
             insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             insets.hide(WindowInsetsCompat.Type.systemBars())
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             insets.show(WindowInsetsCompat.Type.systemBars())
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    val portrait = mpv.displayAspect?.let { it < 1f }
+    LaunchedEffect(activity, fullscreen, portrait) {
+        if (activity != null && (!fullscreen || portrait != null)) {
+            activity.requestedOrientation = when {
+                !fullscreen -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                portrait == true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
         }
     }
 
     suspend fun flushProgress() {
-        val vid = currentVideo?.id ?: return
-        if (mpv.duration > 0.0 && mpv.timePos > 0.0) {
-            api.saveProgress(vid, mpv.timePos, mpv.duration)
+        val vid = currentVideo?.takeIf { it.localUri == null }?.id ?: return
+        val duration = mpv.duration
+        val position = if (mpv.hasEnded) duration else mpv.timePos
+        if (duration > 0.0 && position > 0.0) {
+            api.saveProgress(vid, position, duration)
+        }
+    }
+
+    fun navigate(change: suspend (Long) -> Unit) {
+        val request = ++navigationRequest
+        loading = true
+        scope.launch {
+            flushProgress()
+            if (request != navigationRequest) return@launch
+            try {
+                change(request)
+            } finally {
+                if (request == navigationRequest) loading = false
+            }
         }
     }
 
     fun loadHome(resetHistory: Boolean = true) {
-        scope.launch {
-            flushProgress()
+        navigate { request ->
             mpv.stop()
             if (fullscreen) setFullscreenMode(false)
             currentVideo = null
-            loading = true
             offlineMsg = null
             if (resetHistory) history = listOf(NavRoute.Home)
-            runCatching { api.home() }
+            val result = runCatching { api.home() }
+            if (request != navigationRequest) return@navigate
+            result
                 .onSuccess {
                     homeData = it
                     vaultConfigured = it.vaultConfigured
                     vaultOpen = it.vaultOpen
                 }
                 .onFailure { offlineMsg = "Sem conexão com ${api.baseUrl}" }
-            loading = false
         }
     }
 
     fun openCategory(catId: String, push: Boolean = true) {
-        scope.launch {
-            flushProgress()
+        navigate { request ->
             mpv.stop()
             if (fullscreen) setFullscreenMode(false)
             currentVideo = null
-            loading = true
             offlineMsg = null
             if (push) history = history + NavRoute.Category(catId)
-            runCatching { api.category(catId) }
+            val result = runCatching { api.category(catId) }
+            if (request != navigationRequest) return@navigate
+            result
                 .onSuccess { catData = it }
                 .onFailure { offlineMsg = "Erro ao abrir pasta" }
-            loading = false
         }
     }
 
@@ -214,41 +277,82 @@ private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: Imag
             loadHome()
             return
         }
-        scope.launch {
-            flushProgress()
+        navigate { request ->
             mpv.stop()
             if (fullscreen) setFullscreenMode(false)
             currentVideo = null
-            loading = true
             offlineMsg = null
             if (push) history = history + NavRoute.Search(q)
-            runCatching { api.search(q) }
+            val result = runCatching { api.search(q) }
+            if (request != navigationRequest) return@navigate
+            result
                 .onSuccess { catData = it }
                 .onFailure { offlineMsg = "Erro na busca" }
-            loading = false
         }
     }
 
-    fun openVideo(videoId: String) {
-        scope.launch {
-            flushProgress()
-            loading = true
-            runCatching { api.video(videoId) }
-                .onSuccess { detail ->
-                    currentVideo = detail
-                    showControls = true
-                    if (history.lastOrNull() !is NavRoute.Watch) {
-                        history = history + NavRoute.Watch(videoId)
-                    } else {
-                        history = history.dropLast(1) + NavRoute.Watch(videoId)
-                    }
-                    val streamUrl = api.fullUrl(detail.filePath)
-                    val subs = detail.subtitles.map { api.fullUrl(it.path) to it.label }
-                    val cookie = TubeeHttp.cookieHeaderFor(streamUrl)
-                    mpv.play(streamUrl, detail.startPos, subs, cookie)
-                }
+    fun showLocal(push: Boolean = true) {
+        navigate {
+            mpv.stop()
+            currentVideo = null
+            localQueue = emptyList()
+            showSearchBar = false
+            if (push) history = history + NavRoute.Local
+        }
+    }
+
+    fun playDetail(detail: VideoDetail, fromBeginning: Boolean) {
+        currentVideo = detail
+        showControls = true
+        val watch = NavRoute.Watch(detail.id)
+        history = if (history.lastOrNull() is NavRoute.Watch) history.dropLast(1) + watch else history + watch
+        val localUri = detail.localUri
+        if (localUri != null) {
+            mpv.playLocal(localUri)
+        } else {
+            val streamUrl = api.fullUrl(detail.filePath)
+            val subs = detail.subtitles.map { api.fullUrl(it.path) to it.label }
+            val cookie = TubeeHttp.cookieHeaderFor(streamUrl)
+            mpv.play(streamUrl, if (fromBeginning) 0.0 else detail.startPos, subs, cookie)
+        }
+    }
+
+    fun openLocalVideo(videos: List<LocalVideo>, index: Int) {
+        val video = videos.getOrNull(index) ?: return
+        navigate {
+            localQueue = videos
+            playDetail(
+                VideoDetail(
+                    id = video.id,
+                    title = video.title,
+                    filePath = "",
+                    subtitles = emptyList(),
+                    startPos = 0.0,
+                    prevId = videos.getOrNull(index - 1)?.id,
+                    nextId = videos.getOrNull(index + 1)?.id,
+                    queue = videos.map(LocalVideo::asQueueItem),
+                    localUri = video.uri,
+                ),
+                fromBeginning = true,
+            )
+        }
+    }
+
+    fun openVideo(videoId: String, fromBeginning: Boolean = false) {
+        navigate { request ->
+            val result = runCatching { api.video(videoId) }
+            if (request != navigationRequest) return@navigate
+            result
+                .onSuccess { playDetail(it, fromBeginning) }
                 .onFailure { notify("Erro ao abrir vídeo") }
-            loading = false
+        }
+    }
+
+    fun openQueuedVideo(videoId: String, fromBeginning: Boolean = false) {
+        if (currentVideo?.localUri != null) {
+            openLocalVideo(localQueue, localQueue.indexOfFirst { it.id == videoId })
+        } else {
+            openVideo(videoId, fromBeginning)
         }
     }
 
@@ -262,9 +366,10 @@ private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: Imag
         history = newHist
         when (val target = newHist.last()) {
             is NavRoute.Home -> loadHome(resetHistory = false)
+            is NavRoute.Local -> showLocal(push = false)
             is NavRoute.Category -> openCategory(target.id, push = false)
             is NavRoute.Search -> runSearch(target.query, push = false)
-            is NavRoute.Watch -> openVideo(target.videoId)
+            is NavRoute.Watch -> openQueuedVideo(target.videoId)
         }
     }
 
@@ -274,8 +379,13 @@ private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: Imag
 
     LaunchedEffect(Unit) {
         mpv.onEof = {
-            currentVideo?.nextId?.let { openVideo(it) }
+            if (!loading) {
+                val next = currentVideo?.nextId
+                if (next != null) openQueuedVideo(next)
+                else scope.launch { flushProgress() }
+            }
         }
+        mpv.onLocalOpenError = { notify("Não foi possível abrir este vídeo local.") }
         loadHome()
     }
 
@@ -350,7 +460,9 @@ private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: Imag
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { loadHome() }
+                            .clickable(enabled = currentRoute != NavRoute.Local) {
+                                if (inLocalMode) goBack() else loadHome()
+                            }
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -373,42 +485,59 @@ private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: Imag
 
                     Spacer(Modifier.weight(1f))
 
-                    IconButton(onClick = { showSearchBar = !showSearchBar }) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Buscar", tint = if (showSearchBar) Gold else TextDim)
-                    }
-                    IconButton(onClick = {
-                        scope.launch {
-                            runCatching { api.refresh() }
-                            loadHome()
-                            notify("Biblioteca atualizada")
+                    if (!inLocalMode) {
+                        IconButton(onClick = { showSearchBar = !showSearchBar }) {
+                            Icon(Icons.Rounded.Search, contentDescription = "Buscar", tint = if (showSearchBar) Gold else TextDim)
                         }
-                    }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Atualizar", tint = TextDim)
-                    }
-                    if (vaultConfigured) {
                         IconButton(onClick = {
-                            if (vaultOpen) {
-                                scope.launch {
-                                    runCatching { api.lockVault() }
-                                    loadHome()
-                                }
-                            } else {
-                                showVaultDialog = true
+                            scope.launch {
+                                runCatching { api.refresh() }
+                                loadHome()
+                                notify("Biblioteca atualizada")
                             }
                         }) {
-                            Icon(
-                                if (vaultOpen) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
-                                contentDescription = "Cofre",
-                                tint = if (vaultOpen) Gold else TextDim,
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Atualizar", tint = TextDim)
+                        }
+                        if (vaultConfigured) {
+                            IconButton(onClick = {
+                                if (vaultOpen) {
+                                    scope.launch {
+                                        runCatching { api.lockVault() }
+                                        loadHome()
+                                    }
+                                } else {
+                                    showVaultDialog = true
+                                }
+                            }) {
+                                Icon(
+                                    if (vaultOpen) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                                    contentDescription = "Cofre",
+                                    tint = if (vaultOpen) Gold else TextDim,
+                                )
+                            }
+                        }
+                    }
+                    Box {
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "Configurações", tint = TextDim)
+                        }
+                        DropdownMenu(expanded = showSettings, onDismissRequest = { showSettings = false }) {
+                            DropdownMenuItem(text = { Text("Servidor") }, onClick = {
+                                showSettings = false
+                                showServerDialog = true
+                            })
+                            DropdownMenuItem(
+                                text = { Text(if (graphite) "Tema: Padrão" else "Tema: Calma Grafite") },
+                                onClick = {
+                                    showSettings = false
+                                    onToggleTheme()
+                                },
                             )
                         }
                     }
-                    IconButton(onClick = { showServerDialog = true }) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "Servidor", tint = TextDim)
-                    }
                 }
 
-                if (showSearchBar) {
+                if (showSearchBar && !inLocalMode) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -441,9 +570,30 @@ private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: Imag
                     }
                 }
                 HorizontalDivider(color = Hairline)
+
+                if (currentRoute !is NavRoute.Watch) {
+                    TabRow(
+                        selectedTabIndex = if (inLocalMode) 1 else 0,
+                        containerColor = BgDark,
+                        contentColor = Gold,
+                    ) {
+                        Tab(
+                            selected = !inLocalMode,
+                            onClick = { if (inLocalMode) loadHome() },
+                            text = { Text("Biblioteca") },
+                        )
+                        Tab(
+                            selected = inLocalMode,
+                            onClick = { if (!inLocalMode) showLocal() },
+                            text = { Text("Locais") },
+                        )
+                    }
+                }
             }
 
-            if (loading && currentRoute !is NavRoute.Watch) {
+            if (currentRoute == NavRoute.Local) {
+                LocalVideoTab(onPlay = ::openLocalVideo)
+            } else if (loading && currentRoute !is NavRoute.Watch) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Gold)
                 }
@@ -475,7 +625,8 @@ private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: Imag
                         speedIdx = (speedIdx + 1) % speeds.size
                         mpv.setSpeed(speeds[speedIdx])
                     },
-                    onOpenVideo = { openVideo(it) },
+                    onOpenVideo = { openQueuedVideo(it) },
+                    onReplayVideo = { currentVideo?.id?.let { openQueuedVideo(it, fromBeginning = true) } },
                 )
             } else if (currentRoute is NavRoute.Home && homeData != null) {
                 BrowseScreen(
@@ -577,6 +728,121 @@ private fun TubeeApp(api: TubeeApi, publicImages: ImageLoader, vaultImages: Imag
             },
         )
     }
+}
+
+@Composable
+private fun LocalVideoTab(onPlay: (List<LocalVideo>, Int) -> Unit) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val permissions = remember { videoLibraryPermissions() }
+    var revision by remember { mutableIntStateOf(0) }
+    var hasAccess by remember { mutableStateOf(false) }
+    var partialAccess by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var listError by remember { mutableStateOf(false) }
+    var pickError by remember { mutableStateOf(false) }
+    var videos by remember { mutableStateOf<List<LocalVideo>>(emptyList()) }
+
+    val requestAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        revision++
+    }
+    val picker = rememberLauncherForActivityResult(remember {
+        object : ActivityResultContracts.GetContent() {
+            override fun createIntent(context: Context, input: String): Intent =
+                super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        }
+    }) { uri ->
+        if (uri != null) {
+            pickError = false
+            scope.launch {
+                val video = try {
+                    readPickedVideo(context, uri)
+                } catch (_: SecurityException) {
+                    pickError = true
+                    return@launch
+                }
+                onPlay(listOf(video), 0)
+            }
+        }
+    }
+
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) revision++
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(revision) {
+        val fullAccess = ContextCompat.checkSelfPermission(context, permissions.first()) == PackageManager.PERMISSION_GRANTED
+        partialAccess = !fullAccess && permissions.size > 1 &&
+            ContextCompat.checkSelfPermission(context, permissions[1]) == PackageManager.PERMISSION_GRANTED
+        hasAccess = fullAccess || partialAccess
+        loading = hasAccess
+        listError = false
+        videos = emptyList()
+        try {
+            if (hasAccess) videos = readLocalVideos(context)
+        } catch (_: SecurityException) {
+            hasAccess = false
+        } catch (_: IllegalArgumentException) {
+            listError = true
+        } finally {
+            loading = false
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { picker.launch("video/*") }) { Text("Abrir arquivo", color = Gold) }
+            if (hasAccess) {
+                if (partialAccess) {
+                    TextButton(onClick = { requestAccess.launch(permissions) }) { Text("Alterar seleção", color = Gold) }
+                } else {
+                    TextButton(onClick = { revision++ }) { Text("Atualizar", color = Gold) }
+                }
+            }
+        }
+        if (pickError) Text("Não foi possível abrir o vídeo selecionado.", color = TextDim)
+        when {
+            loading -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally), color = Gold)
+            !hasAccess -> {
+                Text("Permita o acesso aos vídeos para listar os arquivos do celular.", color = TextDim)
+                TextButton(onClick = { requestAccess.launch(permissions) }) { Text("Permitir acesso", color = Gold) }
+            }
+            listError -> Text("Não foi possível listar os vídeos do celular.", color = TextDim)
+            videos.isEmpty() -> Text("Nenhum vídeo disponível.", color = TextDim)
+            else -> {
+                val entries = videos
+                LazyColumn(Modifier.fillMaxSize()) {
+                    itemsIndexed(entries, key = { _, video -> video.id }) { index, video ->
+                        val duration = video.durationMs.takeIf { it > 0 }?.let { fmtSec(it / 1000.0) }
+                        LocalVideoRow(video.title, duration = duration) {
+                            onPlay(entries, index)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalVideoRow(title: String, duration: String? = null, active: Boolean = false, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .background(if (active) CardBg else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(Icons.Rounded.PlayCircle, contentDescription = null, tint = Gold)
+        Text(title, modifier = Modifier.weight(1f), color = if (active) Gold else TextMain, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        duration?.let { Text(it, fontSize = 12.sp, color = TextDim) }
+    }
+    HorizontalDivider(color = Hairline)
 }
 
 @Composable
@@ -750,6 +1016,7 @@ private fun PlayerScreen(
     onToggleFullscreen: () -> Unit,
     onCycleSpeed: () -> Unit,
     onOpenVideo: (String) -> Unit,
+    onReplayVideo: () -> Unit,
 ) {
     var seeking by remember { mutableStateOf(false) }
     var sliderVal by remember { mutableFloatStateOf(0f) }
@@ -763,12 +1030,10 @@ private fun PlayerScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (fullscreen) Modifier.fillMaxSize() else Modifier.aspectRatio(16f / 9f))
-                .background(Color.Black)
-                .clickable(onClick = onToggleControls),
+        VideoViewport(
+            fullscreen = fullscreen,
+            aspect = mpv.displayAspect ?: (16f / 9f),
+            onClick = onToggleControls,
         ) {
             MpvVideoSurface(controller = mpv, modifier = Modifier.fillMaxSize())
 
@@ -814,10 +1079,17 @@ private fun PlayerScreen(
                         IconButton(onClick = { mpv.seekRelative(-10.0) }) {
                             Icon(Icons.Rounded.Replay10, contentDescription = "-10s", tint = TextMain, modifier = Modifier.size(30.dp))
                         }
+                        val graphite = LocalPalette.current == GraphitePalette
+                        val playShape = RoundedCornerShape(7.dp)
+                        val playSurface = if (graphite) Modifier
+                            .background(Brush.verticalGradient(listOf(GoldHi, Gold)), playShape)
+                            .border(1.dp, GoldHi, playShape) else Modifier
                         FilledIconButton(
                             onClick = { mpv.togglePause() },
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Gold, contentColor = GoldInk),
-                            modifier = Modifier.size(52.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = if (graphite) Color.Transparent else Gold, contentColor = GoldInk,
+                            ),
+                            modifier = Modifier.size(52.dp).then(playSurface),
                         ) {
                             Icon(
                                 if (mpv.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
@@ -917,7 +1189,7 @@ private fun PlayerScreen(
                 }
 
                 Spacer(Modifier.weight(1f))
-                Text("fila na pasta", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(if (detail.localUri != null) "fila local" else "fila na pasta", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
 
             HorizontalDivider(color = Hairline)
@@ -928,46 +1200,66 @@ private fun PlayerScreen(
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(detail.queue.chunked(2)) { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        for (qv in pair) {
-                            val active = qv.id == detail.id
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(CardBg)
-                                    .border(
-                                        width = if (active) 2.dp else 0.dp,
-                                        color = if (active) Gold else Color.Transparent,
-                                        shape = RoundedCornerShape(8.dp),
-                                    )
-                                    .clickable { if (!active) onOpenVideo(qv.id) },
-                            ) {
-                                qv.thumbId?.let { tid ->
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(LocalContext.current).data(api.thumbUrl(tid)).crossfade(true).build(),
-                                        imageLoader = imageLoader,
-                                        contentDescription = qv.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                                if (qv.progress > 0.01f) {
-                                    LinearProgressIndicator(
-                                        progress = { qv.progress },
-                                        color = Gold,
-                                        trackColor = Hairline,
-                                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
-                                    )
+                if (detail.localUri != null) {
+                    items(detail.queue, key = VideoItem::id) { video ->
+                        val active = video.id == detail.id
+                        LocalVideoRow(video.title, active = active) {
+                            if (active) onReplayVideo() else onOpenVideo(video.id)
+                        }
+                    }
+                } else {
+                    items(detail.queue.chunked(2)) { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            for (qv in pair) {
+                                val active = qv.id == detail.id
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(CardBg)
+                                        .border(
+                                            width = if (active) 2.dp else 0.dp,
+                                            color = if (active) Gold else Color.Transparent,
+                                            shape = RoundedCornerShape(8.dp),
+                                        )
+                                        .clickable { if (active) onReplayVideo() else onOpenVideo(qv.id) },
+                                ) {
+                                    qv.thumbId?.let { tid ->
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(LocalContext.current).data(api.thumbUrl(tid)).crossfade(true).build(),
+                                            imageLoader = imageLoader,
+                                            contentDescription = qv.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    if (qv.progress > 0.01f) {
+                                        LinearProgressIndicator(
+                                            progress = { qv.progress },
+                                            color = Gold,
+                                            trackColor = Hairline,
+                                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
+                                        )
+                                    }
                                 }
                             }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun VideoViewport(fullscreen: Boolean, aspect: Float, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val height = if (fullscreen) maxHeight else minOf(maxOf(maxWidth / aspect, 180.dp), maxHeight * 0.73f)
+        Box(
+            modifier = Modifier.fillMaxWidth().height(height).background(Color.Black).clickable(onClick = onClick),
+            content = content,
+        )
     }
 }

@@ -1,99 +1,10 @@
-"""Motor de áudio libmpv e visualizador de barras ciano estilo Amberol."""
+"""Motor de áudio da Rádio Pirata via libmpv."""
 from __future__ import annotations
 
-import math
-import random
 import mpv
-from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QObject, Signal
 
-
-class WaveformBars(QWidget):
-    """Visualizador de barras ciano estilo Amberol."""
-
-    def __init__(self, count: int = 34, parent: QWidget | None = None):
-        super().__init__(parent)
-        self._count = count
-        self._bars = [0.08] * count
-        self._targets = [0.08] * count
-        self._phase = 0.0
-        self._playing = False
-        self._winamp = False
-        self.setFixedHeight(36)
-
-        self._timer = QTimer(self)
-        self._timer.setInterval(65)
-        self._timer.timeout.connect(self._tick)
-
-    def set_winamp_mode(self, enabled: bool) -> None:
-        self._winamp = bool(enabled)
-        self.update()
-
-    def set_playing(self, playing: bool) -> None:
-        self._playing = playing
-        if playing:
-            if not self._timer.isActive():
-                self._timer.start()
-        else:
-            self._timer.stop()
-            self._bars = [0.08] * self._count
-            self.update()
-
-    def _tick(self) -> None:
-        self._phase += 0.35
-        for i in range(self._count):
-            env = 0.35 + 0.65 * math.sin(math.pi * (i + 0.5) / self._count)
-            wave = 0.5 + 0.5 * math.sin(self._phase + i * 0.45)
-            jitter = random.uniform(0.15, 0.95)
-            self._targets[i] = max(0.08, min(1.0, env * (0.45 * wave + 0.55 * jitter)))
-            self._bars[i] += (self._targets[i] - self._bars[i]) * 0.45
-        self.update()
-
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        w = self.width()
-        h = self.height()
-        gap = 4
-        bar_w = max(3, (w - gap * (self._count - 1)) // self._count)
-        total_w = self._count * bar_w + (self._count - 1) * gap
-        x0 = max(0, (w - total_w) // 2)
-
-        if self._winamp:
-            painter.fillRect(0, 0, w, h, QColor("#000000"))
-            painter.setPen(QColor("#3c4256"))
-            painter.drawRect(0, 0, w - 1, h - 1)
-            seg_h = 3
-            seg_gap = 1
-            step = seg_h + seg_gap
-            max_segs = max(1, (h - 6) // step)
-            for i, val in enumerate(self._bars):
-                lit = max(1, int(round(val * max_segs)))
-                x = x0 + i * (bar_w + gap)
-                for s in range(max_segs):
-                    y = h - 3 - (s + 1) * step + seg_gap
-                    if s < lit:
-                        ratio = (s + 1) / max_segs
-                        if ratio > 0.8:
-                            col = QColor("#f03020")
-                        elif ratio > 0.52:
-                            col = QColor("#f0d000")
-                        else:
-                            col = QColor("#00e800")
-                    else:
-                        col = QColor("#0c1c0c")
-                    painter.fillRect(x, y, bar_w, seg_h, col)
-            return
-
-        color_hi = QColor("#2bb8c6")
-        color_dim = QColor("#185a63")
-
-        for i, val in enumerate(self._bars):
-            bh = max(3, int(val * (h - 4)))
-            x = x0 + i * (bar_w + gap)
-            y = h - bh
-            painter.fillRect(x, y, bar_w, bh, color_hi if val > 0.14 else color_dim)
+from audio_meter import AudioLevelMeter
 
 
 class MpvAudioEngine(QObject):
@@ -109,13 +20,20 @@ class MpvAudioEngine(QObject):
         self._duration = 0.0
         self._position = 0.0
         self._ignore_eof = False
+        self._meter = AudioLevelMeter()
 
         self.mpv = mpv.MPV(
             vid="no",
             audio_display="no",
             keep_open="no",
             ytdl=False,
+            log_handler=self._meter.read_log,
+            loglevel="no",
         )
+
+        @self.mpv.event_callback("start-file", "seek")
+        def _reset_meter(_event):
+            self._meter.reset()
 
         @self.mpv.property_observer("time-pos")
         def _on_time(_name, val):
@@ -146,6 +64,28 @@ class MpvAudioEngine(QObject):
                 self.eof_reached.emit()
             elif reason == 4:
                 self.playback_failed.emit()
+
+        self._meter_enabled = self._start_metering()
+
+    def _start_metering(self) -> bool:
+        graph = ("asetnsamples=n=1024:p=0,astats=metadata=1:reset=1:"
+                 "measure_perchannel=none:measure_overall=RMS_level,"
+                 f"ametadata@pirata_meter=mode=print:key={AudioLevelMeter.RMS_KEY}")
+        try:
+            self.mpv.command("af", "add", f"@pirata-meter:lavfi=[{graph}]")
+            self.mpv.set_loglevel("v")
+        except (AttributeError, RuntimeError, SystemError):
+            return False
+        return True
+
+    def audio_level(self) -> float:
+        if not self._meter_enabled:
+            return 0.0
+        try:
+            position = self.mpv.audio_pts
+        except (AttributeError, RuntimeError, SystemError):
+            return 0.0
+        return self._meter.level_at(position) if position is not None else 0.0
 
     def play_url(self, url: str, cookie_header: str = "") -> None:
         self._ignore_eof = True

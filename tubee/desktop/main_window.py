@@ -27,7 +27,7 @@ from api_client import TubeeClient, TubeeError
 from hero_card import HeroCardWidget
 from meta_dialog import MetaEditDialog
 from player_widget import MpvPlayerWidget
-from themes import THEMES, fmt_size
+from themes import THEME_TOKENS, THEMES, fmt_size
 from widgets import EpisodeRow, MediaCard, PosterCard, QueueCard, ResponsiveGrid
 
 STATIC_IMG_DIR = Path(__file__).resolve().parent.parent / "app" / "static" / "img"
@@ -158,10 +158,10 @@ class MainWindow(QMainWindow):
         else:
             logo_lbl.setText("🐝")
         logo_lbl.setStyleSheet("background: transparent;")
-        wordmark = QLabel('Tubee<span style="color:#e0b33a;">_</span>')
-        wordmark.setObjectName("wordmark")
+        self.wordmark = QLabel()
+        self.wordmark.setObjectName("wordmark")
         brand_row.addWidget(logo_lbl)
-        brand_row.addWidget(wordmark)
+        brand_row.addWidget(self.wordmark)
         self.btn_brand.setFixedSize(124, 34)
 
         self.search_input = QLineEdit()
@@ -328,6 +328,8 @@ class MainWindow(QMainWindow):
         key, icon, label, qss = THEMES[self._theme_idx]
         self.setStyleSheet(qss)
         self.player.set_theme(key)
+        accent = THEME_TOKENS[key]["accent"]
+        self.wordmark.setText(f'Tubee<span style="color:{accent};">_</span>')
         if self._current_hero is not None:
             try:
                 self._current_hero.set_theme(key)

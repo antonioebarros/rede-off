@@ -37,6 +37,7 @@ data class VideoDetail(
     val prevId: String?,
     val nextId: String?,
     val queue: List<VideoItem>,
+    val localUri: Uri? = null,
 )
 data class HomeData(
     val continueItems: List<VideoItem>,
@@ -187,7 +188,11 @@ class TubeeApi(context: Context) {
             title = v.getString("title"),
             filePath = v.getString("file_path"),
             subtitles = subs,
-            startPos = saved?.optDouble("position", 0.0) ?: 0.0,
+            startPos = resumePosition(
+                watched = v.optBoolean("watched", false),
+                position = saved?.optDouble("position", 0.0) ?: 0.0,
+                duration = saved?.optDouble("duration", 0.0) ?: 0.0,
+            ),
             prevId = prev?.optString("id"),
             nextId = next?.optString("id"),
             queue = parseVideos(o.optJSONArray("queue")),

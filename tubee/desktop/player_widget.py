@@ -4,6 +4,7 @@ from __future__ import annotations
 import locale
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QHBoxLayout,
     QLabel,
@@ -321,10 +322,12 @@ CONTROLS_THEMES = {
     "mpc": CONTROLS_MPC_QSS,
     "yt2007": CONTROLS_YT2007_QSS,
     "winamp": CONTROLS_WINAMP_QSS,
+    "grafite": "",  # Herda a folha do tema da janela, incluindo os botões em relevo.
 }
 
 
 class VideoSurface(QWidget):
+    clicked = Signal()
     double_clicked = Signal()
     wheel_delta = Signal(int)
 
@@ -333,10 +336,46 @@ class VideoSurface(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
         self.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors, True)
         self.setStyleSheet("background-color: #000000;")
+        self._press_position = None
+        self._click_timer = QTimer(self)
+        self._click_timer.setSingleShot(True)
+        self._click_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._click_timer.timeout.connect(self.clicked.emit)
+
+    def cancel_click(self) -> None:
+        self._press_position = None
+        self._click_timer.stop()
+
+    def schedule_click(self) -> None:
+        # Aguarda a janela de um possível clique duplo antes de alterar a pausa.
+        self._click_timer.start(QApplication.doubleClickInterval())
+
+    def complete_double_click(self) -> None:
+        self.cancel_click()
+        self.double_clicked.emit()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_position = event.position()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            position, self._press_position = self._press_position, None
+            if (position is not None and self.rect().contains(event.position().toPoint())
+                    and (event.position() - position).manhattanLength() < QApplication.startDragDistance()):
+                self.schedule_click()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self.double_clicked.emit()
+            self.complete_double_click()
+            event.accept()
+            return
         super().mouseDoubleClickEvent(event)
 
     def wheelEvent(self, event):
@@ -344,6 +383,32 @@ class VideoSurface(QWidget):
         if dy:
             self.wheel_delta.emit(1 if dy > 0 else -1)
         super().wheelEvent(event)
+
+
+class VideoStage(QWidget):
+    """Encaixa a superfície vertical no espaço do player, sem alterar a janela."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("videoStage")
+        self.setStyleSheet("QWidget#videoStage { background-color: #000; }")
+        self.surface = VideoSurface(self)
+        self._portrait_aspect: float | None = None
+
+    def set_video_aspect(self, aspect: float | None) -> None:
+        self._portrait_aspect = aspect if aspect is not None and 0 < aspect < 1 else None
+        self._fit_surface()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_surface()
+
+    def _fit_surface(self) -> None:
+        width, height = self.width(), self.height()
+        if self._portrait_aspect is not None and width > 0 and height > 0:
+            height = min(height, max(1, round(width / self._portrait_aspect)))
+            width = min(width, max(1, round(height * self._portrait_aspect)))
+        self.surface.setGeometry((self.width() - width) // 2, (self.height() - height) // 2, width, height)
 
 
 class MpvPlayerWidget(QWidget):
@@ -355,7 +420,10 @@ class MpvPlayerWidget(QWidget):
     eof_reached = Signal()
     playback_failed = Signal()
     _tracks_dirty = Signal()
+    _geometry_dirty = Signal()
     _eof_signal = Signal()
+    _native_click = Signal()
+    _native_double_click = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -367,16 +435,21 @@ class MpvPlayerWidget(QWidget):
         self._playback_id = 0
 
         self._tracks_dirty.connect(self._refresh_tracks)
+        self._geometry_dirty.connect(self._refresh_video_aspect, Qt.ConnectionType.QueuedConnection)
         self._eof_signal.connect(self.eof_reached.emit)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self.surface = VideoSurface(self)
+        self._stage = VideoStage(self)
+        self.surface = self._stage.surface
+        self.surface.clicked.connect(self.toggle_pause)
         self.surface.double_clicked.connect(self.fullscreen_requested.emit)
         self.surface.wheel_delta.connect(self._on_wheel_volume)
-        layout.addWidget(self.surface, stretch=1)
+        self._native_click.connect(self.surface.schedule_click, Qt.ConnectionType.QueuedConnection)
+        self._native_double_click.connect(self.surface.complete_double_click, Qt.ConnectionType.QueuedConnection)
+        layout.addWidget(self._stage, stretch=1)
 
         # Barra de controles
         self.controls = QWidget(self)
@@ -496,12 +569,26 @@ class MpvPlayerWidget(QWidget):
                 ytdl=False,
                 input_default_bindings=False,
                 input_vo_keyboard=False,
+                input_doubleclick_time=min(1000, QApplication.doubleClickInterval()),
             )
             self._player.volume = self.slider_vol.value()
+
+            # No X11, a janela nativa de vídeo recebe seus próprios eventos de mouse.
+            @self._player.on_key_press("MBTN_LEFT")
+            def _on_video_click():
+                self._native_click.emit()
+
+            @self._player.on_key_press("MBTN_LEFT_DBL")
+            def _on_video_double_click():
+                self._native_double_click.emit()
 
             @self._player.event_callback("file-loaded")
             def _on_loaded(_event):
                 self._tracks_dirty.emit()
+
+            @self._player.event_callback("video-reconfig")
+            def _on_video_reconfig(_event):
+                self._geometry_dirty.emit()
 
             @self._player.event_callback("end-file")
             def _on_end(event):
@@ -514,6 +601,8 @@ class MpvPlayerWidget(QWidget):
 
     def play_url(self, url: str, start_pos: float = 0.0, external_subs: list[dict] | None = None,
                  *, advance_at_end: bool = False) -> None:
+        self.surface.cancel_click()
+        self._stage.set_video_aspect(None)
         self._playback_id += 1
         playback_id = self._playback_id
         player = self._ensure_player()
@@ -547,6 +636,22 @@ class MpvPlayerWidget(QWidget):
             QTimer.singleShot(600, _add_subs)
 
         self._poll_timer.start()
+
+    def _refresh_video_aspect(self) -> None:
+        if self._player is None:
+            return
+        try:
+            width = self._player.dwidth
+            height = self._player.dheight
+            rotation = getattr(self._player, "video-out-params/rotate") or 0
+        except (AttributeError, RuntimeError):
+            return
+        if not width or not height:
+            self._stage.set_video_aspect(None)
+            return
+        if rotation % 180:
+            width, height = height, width
+        self._stage.set_video_aspect(width / height)
 
     def _refresh_tracks(self) -> None:
         if not self._player:
@@ -679,6 +784,8 @@ class MpvPlayerWidget(QWidget):
             self.seek(target, relative=False)
 
     def stop(self) -> None:
+        self.surface.cancel_click()
+        self._stage.set_video_aspect(None)
         self._playback_id += 1
         self._poll_timer.stop()
         if self._player:
@@ -688,6 +795,7 @@ class MpvPlayerWidget(QWidget):
                 pass
 
     def shutdown(self) -> None:
+        self.surface.cancel_click()
         self._playback_id += 1
         self._poll_timer.stop()
         if self._player:

@@ -1,6 +1,8 @@
 """Temas e tokens visuais do Tubee Player."""
 from __future__ import annotations
 
+from pathlib import Path
+
 THEME_TOKENS: dict[str, dict[str, str]] = {
     "tubee": {
         "bg": "#0f1218",
@@ -88,6 +90,28 @@ THEME_TOKENS: dict[str, dict[str, str]] = {
         "pill_border": "rgba(0, 232, 0, 68)",
         "success": "#00e800",
         "info": "#e8c448",
+        "is_light": "0",
+    },
+    "grafite": {
+        "bg": "#1a1c1d",
+        "surface": "#242627",
+        "surface_alt": "#303538",
+        "border": "#45484a",
+        "text": "#e1e3e3",
+        "muted": "#aeb7bd",
+        "accent": "#a6b8c5",
+        "accent_hover": "#d0dce5",
+        "accent_text": "#181c1f",
+        "hero_bg": "#242627",
+        "hero_border": "#4b5155",
+        "hero_overlay_top": "rgba(26, 28, 29, 210)",
+        "hero_overlay_left": "rgba(26, 28, 29, 242)",
+        "hero_overlay_right": "rgba(26, 28, 29, 150)",
+        "hero_overlay_bottom": "rgba(26, 28, 29, 250)",
+        "pill_bg": "rgba(166, 184, 197, 18)",
+        "pill_border": "rgba(166, 184, 197, 44)",
+        "success": "#a3c0a4",
+        "info": "#a6b8c5",
         "is_light": "0",
     },
 }
@@ -485,6 +509,10 @@ THEMES = [
     ("yt2007", "▶", "YouTube Clássico", YT2007_QSS),
     ("winamp", "◈", "Winamp / CRT", WINAMP_QSS),
 ]
+
+_grafite_style = Path(__file__).resolve().parents[2] / "desktop" / "calma-grafite.qss"
+if _grafite_style.is_file():
+    THEMES.append(("grafite", "◧", "Calma Grafite", _grafite_style.read_text(encoding="utf-8")))
 
 
 def fmt_size(num_bytes: int) -> str:

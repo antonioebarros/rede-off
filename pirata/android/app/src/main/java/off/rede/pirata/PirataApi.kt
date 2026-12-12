@@ -33,6 +33,7 @@ data class TrackItem(
     val hasCover: Boolean,
     val artistId: String,
     val artist: String,
+    val localUri: Uri? = null,
 )
 data class AlbumDetail(val id: String, val name: String, val artistId: String, val artist: String, val tracks: List<TrackItem>)
 data class PlaylistItem(val id: Int, val name: String, val count: Int)

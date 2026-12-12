@@ -2,14 +2,22 @@ package off.rede.pirata
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -19,7 +27,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
@@ -28,11 +35,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -42,8 +54,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -57,8 +73,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.random.Random
 
 private data class PirataPalette(
     val bg: Color,
@@ -70,7 +87,6 @@ private data class PirataPalette(
     val accentInk: Color,
     val textMain: Color,
     val textDim: Color,
-    val winamp: Boolean,
 )
 
 private val DefaultPalette = PirataPalette(
@@ -83,7 +99,6 @@ private val DefaultPalette = PirataPalette(
     accentInk = Color(0xFF04161A),
     textMain = Color(0xFFE2E6ED),
     textDim = Color(0xFF8B929A),
-    winamp = false,
 )
 
 private val WinampPalette = PirataPalette(
@@ -96,8 +111,25 @@ private val WinampPalette = PirataPalette(
     accentInk = Color(0xFF041404),
     textMain = Color(0xFF00E800),
     textDim = Color(0xFFE8C448),
-    winamp = true,
 )
+
+private val GraphitePalette = PirataPalette(
+    bg = Color(0xFF1A1C1D),
+    surface = Color(0xFF242627),
+    pillHover = Color(0xFF35393C),
+    activeTint = Color(0xFF303942),
+    hairline = Color(0xFF45484A),
+    accent = Color(0xFFA6B8C5),
+    accentInk = Color(0xFF171B1E),
+    textMain = Color(0xFFE1E3E3),
+    textDim = Color(0xFFAEB7BD),
+)
+
+private enum class PlayerTheme(val key: String, val label: String, val palette: PirataPalette) {
+    Default("padrao", "Padrão", DefaultPalette),
+    Winamp("winamp", "Winamp", WinampPalette),
+    Graphite("grafite", "Calma Grafite", GraphitePalette),
+}
 
 private val LocalPalette = staticCompositionLocalOf { DefaultPalette }
 
@@ -138,10 +170,14 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("pirata_prefs", Context.MODE_PRIVATE)
 
         setContent {
-            var winampTheme by remember { mutableStateOf(prefs.getBoolean("winamp_theme", false)) }
-            val palette = if (winampTheme) WinampPalette else DefaultPalette
+            var theme by remember {
+                val savedTheme = prefs.getString("theme", null)
+                val fallback = if (prefs.getBoolean("winamp_theme", false)) PlayerTheme.Winamp else PlayerTheme.Default
+                mutableStateOf(PlayerTheme.entries.firstOrNull { it.key == savedTheme } ?: fallback)
+            }
+            val palette = theme.palette
             val baseTypo = Typography()
-            val typo = if (winampTheme) {
+            val typo = if (theme == PlayerTheme.Winamp) {
                 Typography(
                     displayLarge = baseTypo.displayLarge.copy(fontFamily = FontFamily.Monospace),
                     headlineMedium = baseTypo.headlineMedium.copy(fontFamily = FontFamily.Monospace),
@@ -188,10 +224,10 @@ class MainActivity : ComponentActivity() {
                         publicImages = imageLoader,
                         vaultImages = vaultImageLoader,
                         controller = controller,
-                        winampTheme = winampTheme,
+                        theme = theme,
                         onToggleTheme = {
-                            winampTheme = !winampTheme
-                            prefs.edit().putBoolean("winamp_theme", winampTheme).apply()
+                            theme = PlayerTheme.entries[(theme.ordinal + 1) % PlayerTheme.entries.size]
+                            prefs.edit().putString("theme", theme.key).apply()
                         },
                     )
                 }
@@ -207,7 +243,7 @@ private fun PirataApp(
     publicImages: ImageLoader,
     vaultImages: ImageLoader,
     controller: MediaController?,
-    winampTheme: Boolean,
+    theme: PlayerTheme,
     onToggleTheme: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -241,7 +277,7 @@ private fun PirataApp(
     var playlists by remember { mutableStateOf<List<PlaylistItem>>(emptyList()) }
     var currentPlaylist by remember { mutableStateOf<PlaylistDetail?>(null) }
     var searchText by remember { mutableStateOf("") }
-    var activeTab by remember { mutableIntStateOf(1) } // 0=Fila, 1=Biblioteca, 2=Playlists
+    var activeTab by remember { mutableIntStateOf(1) }
 
     fun notify(msg: String) {
         scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -280,6 +316,11 @@ private fun PirataApp(
             }
             override fun onRepeatModeChanged(mode: Int) {
                 repeatMode = mode
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                if (c.currentMediaItem?.mediaId?.startsWith("local:") == true) {
+                    notify("Não foi possível reproduzir este áudio.")
+                }
             }
         }
         isPlaying = c.isPlaying
@@ -321,7 +362,7 @@ private fun PirataApp(
                 .build()
             MediaItem.Builder()
                 .setMediaId(tr.id)
-                .setUri(api.streamUrl(tr.id))
+                .setUri(tr.localUri ?: Uri.parse(api.streamUrl(tr.id)))
                 .setMediaMetadata(meta)
                 .build()
         }
@@ -333,9 +374,32 @@ private fun PirataApp(
 
     val currentTrack = queue.getOrNull(currentIndex)
 
+    val screen = LocalConfiguration.current
+    val coverSize = minOf(
+        ((screen.screenWidthDp - 40) * 0.76f).dp,
+        (screen.screenHeightDp - 410).dp.coerceIn(80.dp, 310.dp),
+    )
+
     Scaffold(
+        modifier = Modifier.openListOnSwipe { showListSheet = true },
         containerColor = BgDark,
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            Box(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                FilledTonalButton(
+                    onClick = { showListSheet = true },
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = PillHover, contentColor = TextMain),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Lista", fontWeight = FontWeight.Medium)
+                }
+            }
+        },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -349,20 +413,6 @@ private fun PirataApp(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilledTonalButton(
-                    onClick = { showListSheet = true },
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = if (showListSheet) ActiveTint else PillHover,
-                        contentColor = if (showListSheet) Cyan else TextMain,
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Lista", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-
                 Spacer(Modifier.weight(1f))
 
                 IconButton(onClick = {
@@ -396,8 +446,8 @@ private fun PirataApp(
                 IconButton(onClick = onToggleTheme) {
                     Icon(
                         Icons.Rounded.Palette,
-                        contentDescription = "Alternar tema Winamp",
-                        tint = if (winampTheme) Cyan else TextDim,
+                        contentDescription = "Tema: ${theme.label}. Alternar tema",
+                        tint = if (theme == PlayerTheme.Default) TextDim else Cyan,
                     )
                 }
 
@@ -411,9 +461,7 @@ private fun PirataApp(
             // Capa do álbum (Amberol)
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.76f)
-                    .widthIn(max = 310.dp)
-                    .aspectRatio(1f)
+                    .size(coverSize)
                     .clip(RoundedCornerShape(14.dp))
                     .background(SurfaceSoft),
                 contentAlignment = Alignment.Center,
@@ -443,7 +491,7 @@ private fun PirataApp(
             // Visualizador de barras
             WaveformBars(
                 playing = isPlaying,
-                winamp = winampTheme,
+                theme = theme,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(34.dp),
@@ -518,7 +566,7 @@ private fun PirataApp(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = {
+                TransportButton(theme, onClick = {
                     controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
                 }) {
                     Icon(
@@ -528,7 +576,7 @@ private fun PirataApp(
                     )
                 }
 
-                IconButton(onClick = {
+                TransportButton(theme, onClick = {
                     controller?.let {
                         if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem()
                         else it.seekTo(0)
@@ -537,18 +585,9 @@ private fun PirataApp(
                     Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", tint = TextMain, modifier = Modifier.size(28.dp))
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(Cyan)
-                        .clickable {
-                            controller?.let {
-                                if (it.isPlaying) it.pause() else it.play()
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
+                TransportButton(theme, primary = true, onClick = {
+                    controller?.let { if (it.isPlaying) it.pause() else it.play() }
+                }) {
                     Icon(
                         if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = "Tocar/Pausar",
@@ -557,7 +596,7 @@ private fun PirataApp(
                     )
                 }
 
-                IconButton(onClick = {
+                TransportButton(theme, onClick = {
                     controller?.let {
                         if (it.hasNextMediaItem()) it.seekToNextMediaItem()
                     }
@@ -565,7 +604,7 @@ private fun PirataApp(
                     Icon(Icons.Rounded.SkipNext, contentDescription = "Próxima", tint = TextMain, modifier = Modifier.size(28.dp))
                 }
 
-                IconButton(onClick = {
+                TransportButton(theme, onClick = {
                     controller?.let {
                         val next = when (it.repeatMode) {
                             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
@@ -621,10 +660,10 @@ private fun PirataApp(
             }
 
             Spacer(Modifier.weight(1f))
+
         }
     }
 
-    // Bottom Sheet: Fila / Biblioteca / Playlists
     if (showListSheet) {
         ModalBottomSheet(
             onDismissRequest = { showListSheet = false },
@@ -638,65 +677,70 @@ private fun PirataApp(
                     .fillMaxHeight(0.84f)
                     .padding(horizontal = 16.dp),
             ) {
-                // Busca
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = searchText,
-                        onValueChange = { searchText = it },
-                        placeholder = { Text("buscar músicas, álbuns, artistas...", fontSize = 13.sp, color = TextDim) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = {
-                            scope.launch {
-                                if (searchText.isBlank()) searchResults = null
-                                else runCatching { searchResults = api.search(searchText.trim()) }
-                                activeTab = 1
-                            }
-                        }),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Cyan,
-                            unfocusedBorderColor = Hairline,
-                            focusedContainerColor = SurfaceSoft,
-                            unfocusedContainerColor = SurfaceSoft,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                if (searchText.isBlank()) searchResults = null
-                                else runCatching { searchResults = api.search(searchText.trim()) }
-                                activeTab = 1
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = CyanInk),
-                        shape = RoundedCornerShape(10.dp),
+                if (activeTab != 3) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("buscar", fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = searchText,
+                            onValueChange = { searchText = it },
+                            placeholder = { Text("buscar músicas, álbuns, artistas...", fontSize = 13.sp, color = TextDim) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                scope.launch {
+                                    if (searchText.isBlank()) searchResults = null
+                                    else runCatching { searchResults = api.search(searchText.trim()) }
+                                    activeTab = 1
+                                }
+                            }),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Cyan,
+                                unfocusedBorderColor = Hairline,
+                                focusedContainerColor = SurfaceSoft,
+                                unfocusedContainerColor = SurfaceSoft,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    if (searchText.isBlank()) searchResults = null
+                                    else runCatching { searchResults = api.search(searchText.trim()) }
+                                    activeTab = 1
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = CyanInk),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("buscar", fontWeight = FontWeight.Bold)
+                        }
                     }
+
+                    Spacer(Modifier.height(10.dp))
                 }
 
-                Spacer(Modifier.height(10.dp))
-
                 // Abas
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Fila", "Biblioteca", "Playlists").forEachIndexed { idx, label ->
+                TabRow(
+                    selectedTabIndex = activeTab,
+                    containerColor = BgDark,
+                    contentColor = Cyan,
+                    divider = {},
+                ) {
+                    listOf("Fila", "Biblioteca", "Playlists", "Locais").forEachIndexed { idx, label ->
                         val selected = activeTab == idx
-                        FilterChip(
+                        Tab(
                             selected = selected,
                             onClick = { activeTab = idx },
-                            label = { Text(label, fontSize = 13.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ActiveTint,
-                                selectedLabelColor = Cyan,
-                                labelColor = TextDim,
-                            ),
-                            border = null,
-                        )
+                            selectedContentColor = Cyan,
+                            unselectedContentColor = TextDim,
+                        ) {
+                            Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {
+                                Text(label, fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
                     }
                 }
 
@@ -852,7 +896,7 @@ private fun PirataApp(
                         }
                     }
 
-                    else -> { // Playlists
+                    2 -> { // Playlists
                         val pl = currentPlaylist
                         if (pl != null) {
                             Row(
@@ -894,6 +938,17 @@ private fun PirataApp(
                             }
                         }
                     }
+                    3 -> LocalAudioTab(
+                        imageLoader = imageLoader,
+                        onPlay = { tracks, index ->
+                            if (controller == null) {
+                                notify("Aguarde o player iniciar e tente novamente.")
+                            } else {
+                                setQueueAndPlay(tracks, index)
+                                showListSheet = false
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -978,6 +1033,95 @@ private fun PirataApp(
 }
 
 @Composable
+private fun LocalAudioTab(
+    imageLoader: ImageLoader,
+    onPlay: (List<TrackItem>, Int) -> Unit,
+) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val permission = audioLibraryPermission()
+    var revision by remember { mutableIntStateOf(0) }
+    var hasAccess by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var listError by remember { mutableStateOf(false) }
+    var pickError by remember { mutableStateOf(false) }
+    var tracks by remember { mutableStateOf<List<TrackItem>>(emptyList()) }
+
+    val requestAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        revision++
+    }
+    val picker = rememberLauncherForActivityResult(remember {
+        object : ActivityResultContracts.GetContent() {
+            override fun createIntent(context: Context, input: String): Intent =
+                super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        }
+    }) { uri ->
+        if (uri != null) {
+            pickError = false
+            scope.launch {
+                val track = try {
+                    readPickedAudio(context, uri)
+                } catch (_: SecurityException) {
+                    pickError = true
+                    return@launch
+                }
+                onPlay(listOf(track), 0)
+            }
+        }
+    }
+
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) revision++
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(revision) {
+        hasAccess = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        loading = hasAccess
+        listError = false
+        tracks = emptyList()
+        try {
+            if (hasAccess) tracks = readLocalAudio(context)
+        } catch (_: SecurityException) {
+            hasAccess = false
+        } catch (_: IllegalArgumentException) {
+            listError = true
+        } finally {
+            loading = false
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { picker.launch("audio/*") }) { Text("Abrir arquivo", color = Cyan) }
+            if (hasAccess) {
+                TextButton(onClick = { revision++ }) { Text("Atualizar", color = Cyan) }
+            }
+        }
+        if (pickError) Text("Não foi possível abrir o áudio selecionado.", color = TextDim)
+        when {
+            loading -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally), color = Cyan)
+            !hasAccess -> {
+                Text("Permita o acesso ao áudio para listar as músicas do celular.", color = TextDim)
+                TextButton(onClick = { requestAccess.launch(permission) }) { Text("Permitir acesso", color = Cyan) }
+            }
+            listError -> Text("Não foi possível listar os áudios do celular.", color = TextDim)
+            tracks.isEmpty() -> Text("Nenhum áudio encontrado no celular.", color = TextDim)
+            else -> {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+                        ListRow(track.title, track.artist, null, imageLoader) { onPlay(tracks, index) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ListRow(
     title: String,
     sub: String,
@@ -1026,25 +1170,77 @@ private fun ListRow(
 }
 
 @Composable
-private fun WaveformBars(playing: Boolean, winamp: Boolean = false, modifier: Modifier = Modifier) {
+private fun Modifier.openListOnSwipe(onOpen: () -> Unit): Modifier {
+    val open by rememberUpdatedState(onOpen)
+    return pointerInput(Unit) {
+        val minimumSwipe = 64.dp.toPx()
+        var travel = 0f
+        detectVerticalDragGestures(
+            onDragStart = { travel = 0f },
+            onDragEnd = { if (travel <= -minimumSwipe) open() },
+        ) { change, dragAmount ->
+            change.consume()
+            travel += dragAmount
+        }
+    }
+}
+
+@Composable
+private fun TransportButton(
+    theme: PlayerTheme,
+    primary: Boolean = false,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    if (theme != PlayerTheme.Graphite && !primary) {
+        IconButton(onClick = onClick, content = content)
+        return
+    }
+    val size = if (primary) 56.dp else 48.dp
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val graphite = theme == PlayerTheme.Graphite
+    val shape = if (graphite) RoundedCornerShape(6.dp) else CircleShape
+    val top = if (primary) Color(0xFFC5CFD6) else Color(0xFF4C5155)
+    val bottom = if (primary) Color(0xFF84939F) else Color(0xFF292C2F)
+    val finish = if (graphite) {
+        Modifier
+            .shadow(if (pressed) 0.dp else 4.dp, shape)
+            .background(Brush.verticalGradient(if (pressed) listOf(bottom, top) else listOf(top, bottom)), shape)
+            .border(1.dp, if (pressed) bottom else top, shape)
+    } else {
+        Modifier.background(Cyan, shape)
+    }
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .then(finish)
+            .clip(shape)
+            .clickable(interactionSource = interaction, indication = ripple(), role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+private fun WaveformBars(playing: Boolean, theme: PlayerTheme, modifier: Modifier = Modifier) {
     val count = 32
-    var bars by remember { mutableStateOf(List(count) { 0.08f }) }
-    var phase by remember { mutableFloatStateOf(0f) }
+    val weights = remember {
+        FloatArray(count) { i ->
+            (0.54 + 0.36 * sin(PI * (i + 0.5) / count) + 0.10 * cos(i * 0.85)).toFloat()
+        }
+    }
+    var level by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(playing) {
+        level = 0f
         if (!playing) {
-            bars = List(count) { 0.08f }
             return@LaunchedEffect
         }
         while (true) {
-            phase += 0.35f
-            bars = List(count) { i ->
-                val env = 0.35f + 0.65f * sin(PI * (i + 0.5) / count).toFloat()
-                val wave = 0.5f + 0.5f * sin(phase + i * 0.45f)
-                val jitter = Random.nextFloat() * 0.8f + 0.15f
-                (env * (0.45f * wave + 0.55f * jitter)).coerceIn(0.08f, 1f)
-            }
-            delay(75)
+            val target = PlaybackService.audioMeter.level
+            level += (target - level) * if (target > level) 0.82f else 0.42f
+            delay(33)
         }
     }
 
@@ -1055,36 +1251,50 @@ private fun WaveformBars(playing: Boolean, winamp: Boolean = false, modifier: Mo
         val totalW = count * barW + (count - 1) * gap
         val x0 = ((size.width - totalW) / 2f).coerceAtLeast(0f)
 
-        if (winamp) {
-            drawRect(color = Color(0xFF000000), topLeft = Offset.Zero, size = size)
+        if (theme != PlayerTheme.Default) {
+            val graphite = theme == PlayerTheme.Graphite
+            val dark = if (graphite) Color(0xFF101213) else Color.Black
+            val cold = if (graphite) Color(0xFF879AA5) else Color(0xFF00E800)
+            val warm = if (graphite) Color(0xFFC8AB7E) else Color(0xFFF0D000)
+            val hot = if (graphite) Color(0xFFE09358) else Color(0xFFF03020)
+            val unlit = if (graphite) Color(0xFF22282A) else Color(0xFF0C1C0C)
+            drawRect(color = dark)
             val segH = 3.dp.toPx()
             val segGap = 1.dp.toPx()
             val step = segH + segGap
             val maxSegs = ((size.height - 4.dp.toPx()) / step).toInt().coerceAtLeast(1)
-            bars.forEachIndexed { i, v ->
-                val lit = (v * maxSegs).toInt().coerceAtLeast(1)
+            weights.forEachIndexed { i, weight ->
+                val lit = (level * weight * maxSegs).roundToInt()
                 val x = x0 + i * (barW + gap)
                 for (s in 0 until maxSegs) {
                     val y = size.height - 2.dp.toPx() - (s + 1) * step + segGap
                     val col = if (s < lit) {
                         val ratio = (s + 1).toFloat() / maxSegs
                         when {
-                            ratio > 0.8f -> Color(0xFFF03020)
-                            ratio > 0.52f -> Color(0xFFF0D000)
-                            else -> Color(0xFF00E800)
+                            ratio > 0.8f -> hot
+                            ratio > 0.52f -> warm
+                            else -> cold
                         }
                     } else {
-                        Color(0xFF0C1C0C)
+                        unlit
                     }
                     drawRect(color = col, topLeft = Offset(x, y), size = Size(barW, segH))
                 }
+            }
+            if (graphite) {
+                val edge = 1.dp.toPx()
+                drawLine(Color(0xFF080A0B), Offset.Zero, Offset(size.width, 0f), edge)
+                drawLine(Color(0xFF080A0B), Offset.Zero, Offset(0f, size.height), edge)
+                drawLine(Color(0xFF515659), Offset(0f, size.height), Offset(size.width, size.height), edge)
+                drawLine(Color(0xFF515659), Offset(size.width, 0f), Offset(size.width, size.height), edge)
             }
             return@Canvas
         }
 
         val dimColor = Color(0xFF185A63)
 
-        bars.forEachIndexed { i, v ->
+        weights.forEachIndexed { i, weight ->
+            val v = level * weight
             val bh = (v * (size.height - 4f)).coerceAtLeast(4f)
             val x = x0 + i * (barW + gap)
             val y = size.height - bh
