@@ -1,79 +1,104 @@
-"""Aparência: escuro, destaque verde, logo "internet_" em fonte monoespaçada."""
-from PySide6.QtCore import Qt, QRectF
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap, QPen
+"""Paleta Calma Grafite e aparência dos controles da central."""
+from pathlib import Path
 
-BG = "#0f1113"
-SUPERFICIE = "#171a1d"
-BORDA = "#2a2f35"
-TEXTO = "#e8e9eb"
-MUDO = "#8b9197"
-ACENTO = "#56d28b"
-AMARELO = "#e8b84a"
-CINZA = "#5b6168"
-VERMELHO = "#e5645a"
+from PySide6.QtGui import QFont, QFontDatabase, QIcon
 
-COR_ESTADO = {"ligado": ACENTO, "parado": AMARELO, "nunca": CINZA}
+BG = "#1a1c1d"
+SUPERFICIE = "#242627"
+BORDA = "#424547"
+TEXTO = "#e1e3e3"
+MUDO = "#b5bec5"
+ACENTO = "#a6b7c4"
+VERDE = "#a0c9ae"
+AMARELO = "#d9b27b"
+CINZA = "#8b9399"
+VERMELHO = "#ef9c95"
+
+COR_ESTADO = {"ligado": VERDE, "parado": AMARELO, "nunca": CINZA}
 
 QSS = f"""
-QWidget {{ background: {BG}; color: {TEXTO}; font-size: 14px; }}
+QWidget {{ background: {BG}; color: {TEXTO}; font-size: 13px; }}
 QLabel {{ background: transparent; }}
+QLabel#tituloPainel {{ font-size: 18px; font-weight: 700; }}
+QLabel#tituloCartao {{ font-size: 14px; font-weight: 700; }}
+QLabel#etiquetaEstado {{
+    background: #191b1c; border: 1px solid #4a4e51; border-top-color: #111314;
+    border-radius: 4px; padding: 5px 9px;
+}}
 QToolTip {{ background: {SUPERFICIE}; color: {TEXTO}; border: 1px solid {BORDA}; padding: 4px; }}
 
-QFrame#cartao {{ background: {SUPERFICIE}; border: 1px solid {BORDA}; border-radius: 12px; }}
-QFrame#aviso  {{ background: #2a1816; border: 1px solid {VERMELHO}; border-radius: 12px; }}
-QFrame#caixa  {{ background: {SUPERFICIE}; border: 1px solid {BORDA}; border-radius: 12px; }}
+QFrame#cabecalhoCentral {{ background: {SUPERFICIE}; border-bottom: 1px solid #4a4e51; }}
+QFrame#painelCentral {{
+    background: #202324; border: 1px solid #4a4e51; border-top-color: #575c60;
+    border-bottom: 2px solid #111314; border-radius: 6px;
+}}
+QFrame#cartao, QFrame#caixa {{ background: {SUPERFICIE}; border: 1px solid {BORDA}; border-radius: 6px; }}
+QFrame#aviso {{ background: #302323; border: 1px solid #805657; border-radius: 6px; }}
 
 QPushButton {{
-    background: transparent; color: {TEXTO}; border: 1px solid {BORDA};
-    border-radius: 8px; padding: 7px 14px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #45494d, stop:0.52 #363a3d, stop:1 #2c3032);
+    color: {TEXTO}; font-weight: 600; border: 1px solid #5b6063;
+    border-right-color: #222526; border-bottom: 2px solid #111314;
+    border-radius: 5px; padding: 6px 11px;
 }}
-QPushButton:hover {{ border-color: {ACENTO}; }}
-QPushButton:disabled {{ color: {CINZA}; border-color: {BORDA}; }}
+QPushButton:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #535a60, stop:1 #383d40);
+    border-top-color: #859099;
+}}
+QPushButton:focus {{ border-color: #9daeb9; }}
+QPushButton:checked {{
+    background: #303a42; border-color: #7d909f; border-bottom-color: #172027;
+    color: #edf3f7;
+}}
+QPushButton:pressed {{
+    background: #202527; border-color: #191b1c; border-bottom-color: #626d75;
+    border-right-color: #51595f; padding-top: 7px; padding-bottom: 5px;
+}}
 QPushButton#primario {{
-    background: {ACENTO}; color: #0b1410; border: none; font-weight: 600;
-    font-size: 15px; padding: 12px 26px; border-radius: 10px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #bec8cf, stop:1 #8997a2);
+    color: #15191c; border: 1px solid #d4dce1;
+    border-right-color: #65747e; border-bottom: 2px solid #414b53;
+    font-weight: 700;
 }}
-QPushButton#primario:hover {{ background: #6fe0a0; }}
-QPushButton#primario:disabled {{ background: #24382d; color: #6c8f7b; }}
-QPushButton#link {{ border: none; color: {MUDO}; padding: 4px 2px; text-align: left; }}
-QPushButton#link:hover {{ color: {ACENTO}; }}
-
-QPushButton#mais {{ padding: 7px 10px; font-weight: 700; }}
+QPushButton#primario:hover {{ background: #cad4dc; }}
+QPushButton#primario:focus {{ border-color: #f2f5f7; }}
+QPushButton#primario:pressed {{ background: #8d9ba5; border-color: #68737d; border-bottom-color: #bcc7cf; }}
+QPushButton:disabled, QPushButton#primario:disabled {{
+    background: #282a2b; color: {CINZA}; border: 1px solid #3a3c3e;
+}}
+QPushButton#link {{ background: transparent; border: none; color: {MUDO}; padding: 4px 2px; text-align: left; }}
+QPushButton#link:hover, QPushButton#link:focus {{ color: {TEXTO}; text-decoration: underline; }}
+QPushButton#mais {{ padding-left: 10px; padding-right: 10px; font-weight: 700; }}
 QPushButton#mais::menu-indicator {{ image: none; width: 0; }}
-QMenu {{ background: {SUPERFICIE}; color: {TEXTO}; border: 1px solid {BORDA}; border-radius: 8px; padding: 5px; }}
-QMenu::item {{ padding: 7px 20px; border-radius: 6px; }}
-QMenu::item:selected {{ background: #24382d; }}
+QMenu {{ background: {SUPERFICIE}; color: {TEXTO}; border: 1px solid {BORDA}; border-radius: 5px; padding: 5px; }}
+QMenu::item {{ padding: 7px 20px; border-radius: 4px; }}
+QMenu::item:selected {{ background: #343e46; }}
 QMenu::item:disabled {{ color: {CINZA}; }}
 QMenu::separator {{ height: 1px; background: {BORDA}; margin: 5px 8px; }}
-QPushButton#aba {{
-    border: none; border-bottom: 2px solid transparent; border-radius: 0;
-    padding: 6px 12px; color: {MUDO}; font-size: 14px;
-}}
-QPushButton#aba:hover {{ color: {TEXTO}; }}
-QPushButton#aba:checked {{ color: {TEXTO}; border-bottom: 2px solid {ACENTO}; }}
+QPushButton#aba {{ padding-left: 9px; padding-right: 9px; }}
 QLineEdit {{
-    background: #0a0c0d; color: {TEXTO}; border: 1px solid {BORDA};
-    border-radius: 8px; padding: 8px 10px; selection-background-color: {ACENTO}; selection-color: #0b1410;
+    background: #191b1c; color: {TEXTO}; border: 1px solid {BORDA};
+    border-radius: 8px; padding: 8px 10px; selection-background-color: {ACENTO}; selection-color: #15191c;
 }}
 QLineEdit:focus {{ border-color: {ACENTO}; }}
 QComboBox {{
-    background: #0a0c0d; color: {TEXTO}; border: 1px solid {BORDA}; border-radius: 8px; padding: 7px 10px;
+    background: #191b1c; color: {TEXTO}; border: 1px solid {BORDA}; border-radius: 8px; padding: 7px 10px;
 }}
 QComboBox:focus {{ border-color: {ACENTO}; }}
 QComboBox QAbstractItemView {{
     background: {SUPERFICIE}; color: {TEXTO}; border: 1px solid {BORDA};
-    selection-background-color: {ACENTO}; selection-color: #0b1410;
+    selection-background-color: {ACENTO}; selection-color: #15191c;
 }}
 QRadioButton {{ spacing: 8px; padding: 4px 0; }}
 QCheckBox {{ spacing: 10px; padding: 4px 0; }}
-QCheckBox::indicator {{ width: 18px; height: 18px; border: 1px solid {BORDA}; border-radius: 5px; background: #0a0c0d; }}
+QCheckBox::indicator {{ width: 18px; height: 18px; border: 1px solid {BORDA}; border-radius: 5px; background: #191b1c; }}
 QCheckBox::indicator:hover {{ border-color: {ACENTO}; }}
 QCheckBox::indicator:checked {{ background: {ACENTO}; border-color: {ACENTO}; }}
-QCheckBox::indicator:disabled {{ background: #15181a; }}
+QCheckBox::indicator:disabled {{ background: #242627; }}
 QProgressBar {{ background: {BORDA}; border: none; border-radius: 3px; max-height: 6px; min-height: 6px; }}
 QProgressBar::chunk {{ background: {ACENTO}; border-radius: 3px; }}
 QPlainTextEdit {{
-    background: #0a0c0d; color: #b9bec3; border: 1px solid {BORDA};
+    background: #191b1c; color: #b9bec3; border: 1px solid {BORDA};
     border-radius: 8px; padding: 6px;
 }}
 QScrollArea {{ border: none; background: transparent; }}
@@ -98,22 +123,4 @@ def logo_html(px: int = 22) -> str:
 
 
 def icone_app() -> QIcon:
-    """Ícone desenhado em código (quadrado escuro com um '_' verde), para a bandeja e a janela."""
-    icone = QIcon()
-    for lado in (16, 22, 32, 48, 64, 128):
-        pm = QPixmap(lado, lado)
-        pm.fill(Qt.GlobalColor.transparent)
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(SUPERFICIE))
-        p.drawRoundedRect(QRectF(0, 0, lado, lado), lado * 0.22, lado * 0.22)
-        pen = QPen(QColor(ACENTO))
-        pen.setWidthF(max(2.0, lado * 0.11))
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        p.setPen(pen)
-        y = lado * 0.70
-        p.drawLine(int(lado * 0.28), int(y), int(lado * 0.72), int(y))
-        p.end()
-        icone.addPixmap(pm)
-    return icone
+    return QIcon(str(Path(__file__).with_name("internet-off.svg")))

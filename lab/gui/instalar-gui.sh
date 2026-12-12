@@ -3,6 +3,7 @@
 #
 #   bash instalar-gui.sh                  instala (precisa de internet SÓ nesta hora)
 #   bash instalar-gui.sh --guardar-pacotes  baixa os pacotes para gui/wheels/ (para reinstalar sem internet)
+#   bash instalar-gui.sh --atualizar-icone  atualiza o ícone de uma instalação existente
 #   bash instalar-gui.sh --remover        tira o app e o atalho (não mexe no lab nem no HD)
 set -euo pipefail
 
@@ -12,15 +13,48 @@ DADOS="$HOME/.local/share/internet-off"
 VENV="$DADOS/venv"
 BIN="$HOME/.local/bin/internet-off"
 DESKTOP="$HOME/.local/share/applications/internet-off.desktop"
-ICONE="$HOME/.local/share/icons/hicolor/scalable/apps/internet-off.svg"
+TEMA_ICONES="$HOME/.local/share/icons/hicolor"
+ICONE="$TEMA_ICONES/scalable/apps/internet-off-grafite.svg"
+AUTOSTART="$HOME/.config/autostart/internet-off.desktop"
 CONFIG="$HOME/.config/internet-off/config.json"
 
 diz()  { printf '%s\n' "$*"; }
 erro() { printf '\n✘ %s\n' "$*" >&2; exit 1; }
 passo() { printf '\n[%s] %s\n' "$1" "$2"; }
 
+instalar_icone() {
+  mkdir -p "$(dirname "$ICONE")"
+  install -m 644 "$AQUI/internet_off/internet-off.svg" "$ICONE"
+}
+
+atualizar_menu() {
+  if command -v update-desktop-database >/dev/null; then
+    update-desktop-database "$(dirname "$DESKTOP")" 2>/dev/null || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null; then
+    gtk-update-icon-cache -f -t "$TEMA_ICONES" >/dev/null 2>&1 || true
+  fi
+  if command -v kbuildsycoca6 >/dev/null; then
+    kbuildsycoca6 >/dev/null 2>&1 || true
+  elif command -v kbuildsycoca5 >/dev/null; then
+    kbuildsycoca5 >/dev/null 2>&1 || true
+  fi
+}
+
+if [[ "${1:-}" == "--atualizar-icone" ]]; then
+  [[ -f "$DESKTOP" ]] || erro "Não achei o atalho do internet_ no menu."
+  instalar_icone
+  sed -i 's/^Icon=.*/Icon=internet-off-grafite/' "$DESKTOP"
+  if [[ -f "$AUTOSTART" ]]; then
+    sed -i 's/^Icon=.*/Icon=internet-off-grafite/' "$AUTOSTART"
+  fi
+  atualizar_menu
+  diz "✔ Ícone do internet_ atualizado."
+  exit 0
+fi
+
 if [[ "${1:-}" == "--remover" ]]; then
-  rm -rf "$DADOS" "$BIN" "$DESKTOP" "$ICONE" "$HOME/.config/internet-off"
+  rm -rf "$DADOS" "$BIN" "$DESKTOP" "$ICONE" "$TEMA_ICONES/scalable/apps/internet-off.svg" "$HOME/.config/internet-off"
   diz "✔ Removido. O lab e os seus arquivos no HD não foram tocados."
   exit 0
 fi
@@ -100,21 +134,19 @@ cat > "$BIN" <<EOF
 exec "$VENV/bin/python" "$DADOS/launcher.py" "\$@"
 EOF
 chmod +x "$BIN"
-cat > "$ICONE" <<'SVG'
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#171a1d"/><path d="M18 45h28" stroke="#56d28b" stroke-width="7" stroke-linecap="round"/></svg>
-SVG
+instalar_icone
 cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
 Name=internet_
 Comment=A central da sua internet off
 Exec=$BIN
-Icon=internet-off
+Icon=internet-off-grafite
 Terminal=false
 Categories=Utility;Network;
 StartupWMClass=internet-off
 EOF
-command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+atualizar_menu
 
 diz ""
 diz "✔ Pronto. Procure por \"internet_\" no menu de aplicativos, ou rode:  $BIN"

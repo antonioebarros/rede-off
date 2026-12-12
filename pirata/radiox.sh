@@ -192,7 +192,11 @@ cmd_setup() {
   if yes_no "Iniciar agora? [S/n]: " "s"; then
     RECREATE=1   # a pasta/porta podem ter mudado: recria o container
     cmd_start
-    yes_no "Definir o PIN das pastas privadas agora? [s/N]: " "n" && cmd_pin
+    if [ -n "${LAB_GUI:-}" ]; then
+      note "Para definir o PIN, abra a aba Cofres da central."
+    elif yes_no "Definir o PIN das pastas privadas agora? [s/N]: " "n"; then
+      cmd_pin
+    fi
   fi
 }
 

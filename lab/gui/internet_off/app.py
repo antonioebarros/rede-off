@@ -14,6 +14,7 @@ from .lab_client import LabClient
 from .telas.aparelhos import TelaAparelhos
 from .telas.assistente import TelaAssistente
 from .telas.backup import TelaBackup
+from .telas.cofres import TelaCofres
 from .telas.configuracoes import TelaConfiguracoes
 from .telas.diagnostico import TelaDiagnostico
 from .telas.inicio import TelaInicio
@@ -42,17 +43,27 @@ class Janela(QMainWindow):
         col.setSpacing(0)
 
         cab = QFrame()
-        cab_l = QHBoxLayout(cab)
-        cab_l.setContentsMargins(28, 18, 28, 6)
+        cab.setObjectName("cabecalhoCentral")
+        cab_col = QVBoxLayout(cab)
+        cab_col.setContentsMargins(24, 14, 24, 10)
+        cab_col.setSpacing(10)
+        marca = QHBoxLayout()
         logo = QLabel(tema.logo_html(24))
         logo.setFont(tema.fonte_mono(16, True))
         self.pill = QLabel()
         self.pill.hide()
-        cab_l.addWidget(logo)
-        cab_l.addSpacing(24)
+        marca.addWidget(logo)
+        marca.addStretch()
+        marca.addWidget(self.pill)
+        cab_col.addLayout(marca)
+        cab_l = QHBoxLayout()
+        cab_l.setSpacing(6)
+        cab_col.addLayout(cab_l)
 
         self.pilha = QStackedWidget()
         self.inicio = TelaInicio(cliente)
+        self.inicio.atualizar_pedido.connect(self.atualizar)
+        self.inicio.abrir_cofres.connect(lambda: self._ir_para(7))
         self.aparelhos = TelaAparelhos(cliente)
         self.diagnostico = TelaDiagnostico(cliente)
         self.backup = TelaBackup(cliente)
@@ -61,7 +72,7 @@ class Janela(QMainWindow):
         self._sugeriu_assistente = False
         self._ligou_ao_abrir = False
         grupo = QButtonGroup(self)
-        telas = [("Início", self.inicio), ("Aparelhos", self.aparelhos), ("Diagnóstico", self.diagnostico), ("Backup", self.backup),
+        telas = [("Serviços", self.inicio), ("Aparelhos", self.aparelhos), ("Diagnóstico", self.diagnostico), ("Backup", self.backup),
                  ("Assistente", self.assistente)]
         for i, (rotulo, tela) in enumerate(telas):
             self.pilha.addWidget(tela)
@@ -91,9 +102,15 @@ class Janela(QMainWindow):
         grupo.addButton(b_pastas, 6)
         cab_l.addWidget(b_pastas)
 
+        self.cofres = TelaCofres(cliente)
+        self.pilha.addWidget(self.cofres)
+        b_cofres = QPushButton("Cofres")
+        b_cofres.setObjectName("aba")
+        b_cofres.setCheckable(True)
+        grupo.addButton(b_cofres, 7)
+        cab_l.insertWidget(1, b_cofres)
+
         cab_l.addStretch(1)
-        cab_l.addWidget(self.pill)
-        cab_l.addSpacing(8)
         cab_l.addWidget(b_conf)
         col.addWidget(cab)
         col.addWidget(self.pilha, 1)
@@ -146,6 +163,7 @@ class Janela(QMainWindow):
         self.inicio.mostrar_status(dados)
         self.aparelhos.mostrar_status(dados)
         self.pastas.atualizar_status(dados)
+        self.cofres.atualizar_status(dados)
         vpn = dados.get("vpn")
         if vpn is not None and not vpn.get("configurada") and not self._sugeriu_assistente:
             self._sugeriu_assistente = True      # primeira vez (ou depois de formatar): abre o Assistente
@@ -158,7 +176,7 @@ class Janela(QMainWindow):
             self.pill.hide()
             return
         chave, texto = p
-        cor = {"ligada": tema.ACENTO, "desligada": tema.AMARELO, "nada": tema.CINZA}[chave]
+        cor = {"ligada": tema.VERDE, "desligada": tema.AMARELO, "nada": tema.CINZA}[chave]
         self.pill.setText(f"<span style='color:{cor}'>●</span>&nbsp; {texto}")
         self.pill.setStyleSheet(
             f"border: 1px solid {tema.BORDA}; border-radius: 12px; padding: 4px 12px; color: {tema.MUDO};")

@@ -53,7 +53,7 @@ def _ambiente() -> QProcessEnvironment:
 class _Tarefa:
     """Um comando do lab em andamento."""
 
-    def __init__(self, cliente, args, rotulo, ao_linha=None, ao_fim=None):
+    def __init__(self, cliente, args, rotulo, ao_linha=None, ao_fim=None, entrada=None):
         self.args = list(args)
         self.rotulo = rotulo
         self.ao_linha = ao_linha
@@ -61,13 +61,17 @@ class _Tarefa:
         self.saida, self.erro = [], []
         self._resto = {"out": "", "err": ""}
         self._acabou = False
+        self._entrada = entrada
 
         p = QProcess(cliente)
         p.setProgram(sys.executable)
         p.setArguments([str(cliente.lab_path)] + self.args)
         p.setWorkingDirectory(str(cliente.lab_path.parent))
         p.setProcessEnvironment(cliente.env)
-        p.setStandardInputFile(QProcess.nullDevice())   # nenhuma pergunta no terminal
+        if entrada is None:
+            p.setStandardInputFile(QProcess.nullDevice())
+        else:
+            p.started.connect(self._escrever_entrada)
         p.readyReadStandardOutput.connect(lambda: self._ler("out"))
         p.readyReadStandardError.connect(lambda: self._ler("err"))
         p.finished.connect(self._terminou)
@@ -76,6 +80,11 @@ class _Tarefa:
 
     def iniciar(self):
         self.proc.start()
+
+    def _escrever_entrada(self):
+        self.proc.write(self._entrada)
+        self.proc.closeWriteChannel()
+        self._entrada = None
 
     def _ler(self, canal):
         dados = (self.proc.readAllStandardOutput() if canal == "out"
@@ -92,6 +101,7 @@ class _Tarefa:
         if self._acabou:
             return
         self._acabou = True
+        self._entrada = None
         for canal in ("out", "err"):          # sobras sem quebra de linha
             if self._resto[canal]:
                 (self.saida if canal == "out" else self.erro).append(self._resto[canal])
@@ -167,14 +177,14 @@ class LabClient(QObject):
     def ocupado(self) -> bool:
         return self._atual is not None or bool(self._fila)
 
-    def executar(self, args, rotulo, silencioso=False):
+    def executar(self, args, rotulo, silencioso=False, *, entrada=None):
         """Põe um comando do lab na fila. O resultado chega em `terminou`.
 
         silencioso=True: a saída NÃO vai para o "Ver detalhes" (usado quando a saída
         tem segredos, como a chave de um aparelho novo).
         """
         antes = self.ocupado
-        self._fila.append((list(args), rotulo, silencioso))
+        self._fila.append((list(args), rotulo, silencioso or entrada is not None, entrada))
         if not antes:
             self.ocupado_mudou.emit(True)
         self._proximo()
@@ -182,7 +192,7 @@ class LabClient(QObject):
     def _proximo(self):
         if self._atual is not None or not self._fila:
             return
-        args, rotulo, silencioso = self._fila.pop(0)
+        args, rotulo, silencioso, entrada = self._fila.pop(0)
         if not silencioso:
             self.linha.emit(f"$ lab {' '.join(args)}")
 
@@ -196,5 +206,6 @@ class LabClient(QObject):
             else:
                 self.ocupado_mudou.emit(False)
 
-        self._atual = _Tarefa(self, args, rotulo, ao_linha=None if silencioso else self.linha.emit, ao_fim=fim)
+        self._atual = _Tarefa(self, args, rotulo, ao_linha=None if silencioso else self.linha.emit,
+                             ao_fim=fim, entrada=entrada)
         self._atual.iniciar()

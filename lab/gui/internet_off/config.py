@@ -60,7 +60,7 @@ def definir_autostart(ativar: bool):
             "Name=internet_\n"
             "Comment=A central da sua internet off\n"
             f"Exec={ATALHO}\n"
-            "Icon=internet-off\n"
+            "Icon=internet-off-grafite\n"
             "Terminal=false\n"
             "X-GNOME-Autostart-enabled=true\n",
             encoding="utf-8",

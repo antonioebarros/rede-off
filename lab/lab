@@ -29,6 +29,7 @@ from datetime import datetime
 from pathlib import Path
 
 import vpn_backup
+import vault_admin
 from android_release import main as cmd_android
 from app_backup import DATABASES
 
@@ -986,6 +987,41 @@ def cmd_acao(args):
     rc = run(["bash", "-c", acao["comando"]], cwd=s["dir"])
     if rc != 0:
         sys.exit(rc)
+
+
+def cmd_cofre(args):
+    """Consulta ou define a senha dos cofres a partir da conta local."""
+    if args in (["status"], ["status", "--json"]):
+        need_engine()
+        instalados = {s["id"]: s for s in find_services()}
+        dados = []
+        for sid, (nome, container) in vault_admin.COFRES.items():
+            s = instalados.get(sid)
+            if s and s["container"] == container and s["dir"].resolve() == (ROOT / sid).resolve():
+                estado = vault_admin.consultar(ENGINE, sid, container_state(container))
+                dados.append({"id": sid, "nome": nome, "estado": estado})
+        if "--json" in args:
+            say(json.dumps(dados, ensure_ascii=False))
+        else:
+            for dado in dados:
+                say(f"{dado['nome']}: {dado['estado']}")
+        return
+
+    if len(args) not in (2, 3) or args[0] != "definir" or args[1] not in vault_admin.COFRES or args[2:] not in ([], ["--stdin"]):
+        die("Use: lab cofre status [--json] ou lab cofre definir tubee|pirata|legal [--stdin].")
+    sid = args[1]
+    nome, container = vault_admin.COFRES[sid]
+    s = pick(find_services(), [sid])[0]
+    if s["container"] != container or s["dir"].resolve() != (ROOT / sid).resolve():
+        die("O serviço selecionado não é o cofre instalado nesta rede.")
+    if container_state(container) != "running":
+        die(f"Ligue o {nome} antes de definir a senha.")
+    try:
+        senha = vault_admin.ler_senha(stdin="--stdin" in args)
+        vault_admin.definir(ENGINE, sid, senha)
+    except vault_admin.ErroCofre as exc:
+        die(str(exc))
+    ok("Senha salva. As sessões anteriores do cofre foram encerradas.")
 
 
 def cmd_setup(args):
@@ -2242,7 +2278,9 @@ def cmd_help(_args=None):
   lab status          o mesmo que "lab" sem nada
   lab logs NOME       acompanha os registros (Ctrl+C sai); NOME pode ser "gateway" ou "dns"
                       (--linhas N mostra as últimas N e --sem-seguir sai em seguida)
-  lab setup NOME      roda a configuração do serviço (pasta, porta, PIN...)
+  lab setup NOME      roda a configuração do serviço (pasta e porta)
+  lab cofre status    mostra o estado dos cofres
+  lab cofre definir SERVICO  define ou troca a senha localmente
   lab acao NOME       lista as ações do serviço; lab acao NOME pasta  roda a ação "pasta"
   lab update [NOME]   baixa a versão nova do serviço (e reinicia, se estiver ligado)
   lab add PASTA       registra um serviço novo (pasta com lab.json + compose.yaml)
@@ -2274,6 +2312,7 @@ COMMANDS = {
     "status": cmd_status, "estado": cmd_status,
     "logs": cmd_logs, "log": cmd_logs,
     "setup": cmd_setup, "config": cmd_setup,
+    "cofre": cmd_cofre,
     "acao": cmd_acao, "acoes": cmd_acao, "ação": cmd_acao, "ações": cmd_acao,
     "update": cmd_update, "atualizar": cmd_update,
     "sync": cmd_sync,

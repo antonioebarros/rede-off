@@ -1,5 +1,5 @@
 """Tela Início: ligar/desligar tudo, lista de serviços, endereço para o celular."""
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QMenu, QPlainTextEdit, QPushButton, QScrollArea,
@@ -23,8 +23,10 @@ class CartaoServico(QFrame):
         self.luz.setStyleSheet("font-size: 20px;")
 
         self.nome = QLabel()
+        self.nome.setTextFormat(Qt.TextFormat.PlainText)
         self.nome.setFont(tema.fonte_mono(15, True))
         self.desc = QLabel()
+        self.desc.setTextFormat(Qt.TextFormat.PlainText)
         self.desc.setStyleSheet(f"color: {tema.MUDO};")
         self.estado = QLabel()
         self.estado.setStyleSheet(f"color: {tema.MUDO}; font-size: 12px;")
@@ -90,18 +92,23 @@ class CartaoServico(QFrame):
     def _montar_menu(self, ocupado):
         """O menu "⋯": ações do serviço + comandos que valem para qualquer serviço."""
         outras = [a for a in self.acoes if a["id"] not in ("configurar", "atualizar")]   # esses dois têm lugar próprio
+        tem_cofre = self.sid in {"tubee", "pirata", "legal"}
+        if tem_cofre:
+            outras = [a for a in outras if a["id"] != "pin"]
         chave = (tuple((a["id"], a["titulo"]) for a in outras), self._chave, ocupado)
         if chave == self._menu_chave:
             return              # não recria o menu enquanto ele pode estar aberto
         self._menu_chave = chave
         menu = QMenu(self)
+        if tem_cofre:
+            menu.addAction("Senha do cofre…", lambda: self.tela.abrir_cofres.emit())
         for a in outras:
             acao = menu.addAction(a["titulo"])
             if a.get("descricao"):
                 acao.setToolTip(a["descricao"])
             acao.setEnabled(not ocupado)
             acao.triggered.connect(lambda _=False, a=a: self.tela.executar_acao(self.sid, self._nome, a))
-        if outras:
+        if outras or tem_cofre:
             menu.addSeparator()
         r = menu.addAction("Reiniciar")
         r.setEnabled(self._chave == "ligado" and not ocupado)
@@ -129,6 +136,9 @@ class CartaoServico(QFrame):
 
 
 class TelaInicio(QWidget):
+    atualizar_pedido = Signal()
+    abrir_cofres = Signal()
+
     def __init__(self, cliente):
         super().__init__()
         self.cliente = cliente
@@ -143,18 +153,38 @@ class TelaInicio(QWidget):
         raiz.setContentsMargins(28, 20, 28, 20)
         raiz.setSpacing(14)
 
-        # --- topo: botão grande + resumo ---
+        controle = QFrame()
+        controle.setObjectName("painelCentral")
+        painel = QVBoxLayout(controle)
+        painel.setContentsMargins(16, 12, 16, 12)
+        painel.setSpacing(8)
         topo = QHBoxLayout()
+        titulo = QLabel("Serviços da rede")
+        titulo.setObjectName("tituloPainel")
+        topo.addWidget(titulo, 1)
+        self.btn_atualizar = QPushButton("Atualizar estado")
+        self.btn_atualizar.clicked.connect(lambda: self.atualizar_pedido.emit())
+        topo.addWidget(self.btn_atualizar)
+        painel.addLayout(topo)
+        acoes = QHBoxLayout()
         self.btn_tudo = QPushButton("Ligar tudo")
         self.btn_tudo.setObjectName("primario")
-        self.btn_tudo.setMinimumWidth(180)
-        self.btn_tudo.clicked.connect(self._tudo)
+        self.btn_tudo.clicked.connect(self.ligar_tudo)
+        self.btn_desligar = QPushButton("Desligar tudo")
+        self.btn_desligar.clicked.connect(self.desligar_tudo)
         self.resumo = QLabel("Lendo o estado…")
         self.resumo.setStyleSheet(f"color: {tema.MUDO};")
-        topo.addWidget(self.btn_tudo)
-        topo.addSpacing(14)
-        topo.addWidget(self.resumo, 1)
-        raiz.addLayout(topo)
+        self.resumo.setWordWrap(True)
+        self.gateway = QLabel()
+        self.gateway.setObjectName("etiquetaEstado")
+        self.gateway.hide()
+        acoes.addWidget(self.btn_tudo)
+        acoes.addWidget(self.btn_desligar)
+        acoes.addSpacing(8)
+        acoes.addWidget(self.resumo, 1)
+        acoes.addWidget(self.gateway)
+        painel.addLayout(acoes)
+        raiz.addWidget(controle)
 
         # --- aviso de erro (escondido) ---
         self.aviso = QFrame()
@@ -215,6 +245,7 @@ class TelaInicio(QWidget):
         cliente.linha.connect(self.log.appendPlainText)
         cliente.ocupado_mudou.connect(self._ocupado_mudou)
         cliente.terminou.connect(self._terminou)
+        self._redesenhar()
 
     # ---------- ações ----------
     def pedir(self, args, rotulo, texto_ocupado):
@@ -227,12 +258,21 @@ class TelaInicio(QWidget):
         self.pedir(["up"], "ligar tudo", "Ligando tudo…")
 
     def desligar_tudo(self):
-        self.pedir(["down"], "desligar tudo", "Desligando tudo…")
+        if self.cliente.ocupado:
+            return
+        if dialogos.confirmar(self, "Desligar a rede", "Isso vai interromper o acesso aos serviços e as reproduções em andamento.",
+                              sim="Desligar tudo", nao="Cancelar"):
+            self.pedir(["down"], "desligar tudo", "Desligando tudo…")
 
     # ---------- ações de um serviço ----------
     def executar_acao(self, sid, nome, acao):
         """Roda uma ação do serviço (lab acao ID NOME) numa janela que mostra as perguntas."""
         args = ["setup", sid] if acao.get("_antigo") else ["acao", sid, acao["id"]]
+        if acao["id"] == "pin-remover" and not dialogos.confirmar(
+            self, "Remover a senha", f"Remover a senha do cofre do {nome}? As sessões abertas serão encerradas.",
+            sim="Remover senha", nao="Cancelar",
+        ):
+            return
         intro = None
         if acao["id"] != "configurar":
             intro = (f"Rodando “{acao['titulo']}” do {nome}. Se ele fizer uma pergunta, escreva a resposta "
@@ -259,12 +299,6 @@ class TelaInicio(QWidget):
 
     def tudo_ligado(self) -> bool:
         return self._tudo_ligado()
-
-    def _tudo(self):
-        if self._tudo_ligado():
-            self.desligar_tudo()
-        else:
-            self.ligar_tudo()
 
     def _copiar(self):
         url = (self.dados or {}).get("vpn_url", "")
@@ -341,18 +375,16 @@ class TelaInicio(QWidget):
         self.vazio.setVisible(self.dados is not None and not sv)
         self.vazio.setText(textos.SEM_SERVICOS)
 
-        if self.dados is None:
-            self.btn_tudo.setEnabled(False)
-        elif self.ocupado:
-            self.btn_tudo.setEnabled(False)
-            self.btn_tudo.setText(self.texto_ocupado or "Um momento…")
-            self.resumo.setText("Pode demorar. Veja 'Ver detalhes' para acompanhar.")
-        else:
-            ligado = self._tudo_ligado()
-            self.btn_tudo.setText("Desligar tudo" if ligado else "Ligar tudo")
-            self.btn_tudo.setEnabled(bool(sv))
-            n = sum(1 for s in sv if s.get("estado") == "running")
-            self.resumo.setText(textos.resumo(n, len(sv)))
+        n = sum(1 for s in sv if s.get("estado") == "running")
+        self.btn_tudo.setEnabled(bool(sv) and not self.ocupado and not self._tudo_ligado())
+        self.btn_desligar.setEnabled((gw or n > 0) and not self.ocupado)
+        self.gateway.setVisible(self.dados is not None)
+        if self.dados is not None:
+            self.gateway.setText("Página inicial disponível" if gw else "Página inicial parada")
+            self.gateway.setStyleSheet(f"color: {tema.VERDE if gw else tema.AMARELO};")
+            self.resumo.setText(
+                (self.texto_ocupado or "Operação em andamento…") if self.ocupado else f"{n} de {len(sv)} serviços ligados"
+            )
 
         vpn_url = (self.dados or {}).get("vpn_url", "")
         if self.dados is None:
