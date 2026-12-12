@@ -75,8 +75,6 @@ otempo/
 │   ├── guardian.js       # Rastreador de atividades e limites com alarme
 │   ├── history.js        # Relatórios e consciência temporal
 │   └── app.js            # Inicialização, atalhos e modais
-├── assets/
-│   └── icon.svg          # Logotipo vetorial da aplicação
-└── referencias/
-    └── referencia de aparencia.png  # Referência visual do Tubee
+└── assets/
+    └── icon.svg          # Logotipo vetorial da aplicação
 ```

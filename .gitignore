@@ -68,9 +68,11 @@ venv/
 .venv/
 .idea/
 **/.gradle/
+**/.kotlin/
 **/local.properties
 **/.vazio/
 .vscode/
 
 # 7. Sub-repositórios antigos
 **/.git.bak/
+.arquivo-local/
