@@ -17,7 +17,10 @@ from main_window import MainWindow  # noqa: E402
 
 
 def main() -> int:
-    app = QApplication(["radio-pirata", *sys.argv[1:]])
+    files = sys.argv[1:]
+    if files[:1] == ["--"]:
+        files = files[1:]
+    app = QApplication(sys.argv[:1])
     locale.setlocale(locale.LC_NUMERIC, "C")
     app.setApplicationName("Rádio Pirata")
     app.setDesktopFileName("radio-pirata")
@@ -26,8 +29,10 @@ def main() -> int:
         app.setWindowIcon(QIcon(str(icon_path)))
 
     client = PirataClient()
-    win = MainWindow(client)
+    win = MainWindow(client, load_library=not files)
     win.show()
+    if files:
+        win.open_local_files(files)
     return app.exec()
 
 

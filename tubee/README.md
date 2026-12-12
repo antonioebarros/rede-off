@@ -143,6 +143,15 @@ Regras simples:
 
 **Reproduzir no app (Android).** Se o seu celular preferir outro player, como VLC ou mpv, o botão "reproduzir no app" abre o arquivo original nele. Nesse modo o Tubee não salva o progresso nem carrega as legendas.
 
+## Player desktop no Linux
+
+Instale com `bash tubee/desktop/instalar-player.sh`, a partir da raiz do projeto. Para atualizar o
+menu **Abrir com** de uma instalação existente, rode o mesmo comando com `--atalho`.
+Use `--padrao` para definir o Tubee como player padrão dos formatos de vídeo registrados.
+
+Abra vídeos pelo gerenciador de arquivos ou pelo botão **Abrir arquivos** (`Ctrl+O`). A fila local
+funciona com o servidor desligado e o progresso desses arquivos fica fora da biblioteca do servidor.
+
 ## Usando pelo celular (ou outro computador)
 
 Por padrão, só o computador onde o Tubee roda consegue abri-lo. Para liberar a rede da sua casa:

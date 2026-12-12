@@ -3,15 +3,18 @@
 #
 #   bash instalar-player.sh                  instala (precisa de internet SÓ nesta hora)
 #   bash instalar-player.sh --guardar-pacotes  baixa wheels em desktop/wheels/
+#   bash instalar-player.sh --padrao         atualiza o atalho e define o player padrão
 #   bash instalar-player.sh --remover        remove o atalho e o venv local
 set -euo pipefail
 
 AQUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DADOS="$HOME/.local/share/tubee-player"
 VENV="$DADOS/venv"
+MIME_TYPES=(video/mp4 video/x-matroska video/webm video/quicktime video/x-msvideo video/mpeg video/x-m4v video/x-ms-wmv video/mp2t video/ogg video/x-flv video/3gpp video/3gpp2 video/x-ms-asf)
 BIN="$HOME/.local/bin/tubee-player"
-DESKTOP="$HOME/.local/share/applications/tubee-player.desktop"
-ICON_DIR="$HOME/.local/share/icons/hicolor/512x512/apps"
+USER_DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+DESKTOP="$USER_DATA/applications/tubee-player.desktop"
+ICON_DIR="$USER_DATA/icons/hicolor/512x512/apps"
 ICON_DEST="$ICON_DIR/tubee-player.png"
 ICON_SRC="$(dirname "$AQUI")/app/static/img/favicon.png"
 
@@ -81,29 +84,43 @@ EOF
     cp -f "$ICON_SRC" "$ICON_DEST"
   fi
 
+  local mime_list
+  printf -v mime_list '%s;' "${MIME_TYPES[@]}"
   cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Tubee Player
-Comment=Player nativo com libmpv para o Tubee (Rede Off)
-Exec=$BIN
+Comment=Toca vídeos locais e da biblioteca do Tubee
+Exec="$BIN" %F
 Icon=tubee-player
 StartupWMClass=tubee-player
 Terminal=false
 Categories=AudioVideo;Video;Player;
+MimeType=$mime_list
 EOF
 
   if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache -q -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+    gtk-update-icon-cache -q -f -t "$USER_DATA/icons/hicolor" 2>/dev/null || true
   fi
   if command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database -q "$HOME/.local/share/applications" 2>/dev/null || true
+    update-desktop-database -q "$(dirname "$DESKTOP")" 2>/dev/null || true
   fi
 }
 
 if [[ "${1:-}" == "--remover" ]]; then
   rm -rf "$DADOS" "$BIN" "$DESKTOP" "$ICON_DEST"
   diz "✔ Tubee Player removido."
+  exit 0
+fi
+
+if [[ "${1:-}" == "--padrao" ]]; then
+  [[ -x "$VENV/bin/python" ]] || erro "Instale o aplicativo antes de definir o player padrão."
+  command -v xdg-mime >/dev/null || erro "Falta xdg-mime (pacote xdg-utils)."
+  instalar_atalho
+  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}"
+  # A configuração XDG também funciona no Plasma sem o qtpaths legado.
+  KDE_SESSION_VERSION= XDG_CURRENT_DESKTOP=X-Generic xdg-mime default "tubee-player.desktop" "${MIME_TYPES[@]}"
+  diz "✔ Tubee Player definido como player padrão para os formatos registrados."
   exit 0
 fi
 

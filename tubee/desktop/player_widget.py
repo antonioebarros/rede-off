@@ -353,6 +353,7 @@ class MpvPlayerWidget(QWidget):
     prev_requested = Signal()
     next_requested = Signal()
     eof_reached = Signal()
+    playback_failed = Signal()
     _tracks_dirty = Signal()
     _eof_signal = Signal()
 
@@ -363,6 +364,7 @@ class MpvPlayerWidget(QWidget):
         self._position = 0.0
         self._seeking = False
         self._muted = False
+        self._playback_id = 0
 
         self._tracks_dirty.connect(self._refresh_tracks)
         self._eof_signal.connect(self.eof_reached.emit)
@@ -503,12 +505,17 @@ class MpvPlayerWidget(QWidget):
 
             @self._player.event_callback("end-file")
             def _on_end(event):
-                if getattr(event, "reason", None) == 0:
+                if event.data.reason == 0:
                     self._eof_signal.emit()
+                elif event.data.reason == 4:
+                    self.playback_failed.emit()
 
         return self._player
 
-    def play_url(self, url: str, start_pos: float = 0.0, external_subs: list[dict] | None = None) -> None:
+    def play_url(self, url: str, start_pos: float = 0.0, external_subs: list[dict] | None = None,
+                 *, advance_at_end: bool = False) -> None:
+        self._playback_id += 1
+        playback_id = self._playback_id
         player = self._ensure_player()
         self._duration = 0.0
         self._position = 0.0
@@ -520,12 +527,17 @@ class MpvPlayerWidget(QWidget):
         self.combo_sub.blockSignals(False)
 
         player.start = f"+{int(start_pos)}" if start_pos >= 5 else "none"
-        player.play(url)
+        if advance_at_end:
+            player.loadfile(url, keep_open="no")
+        else:
+            player.play(url)
         player.pause = False
         self.btn_play.setText("⏸ Pausar")
 
         if external_subs:
             def _add_subs():
+                if playback_id != self._playback_id:
+                    return
                 for s in external_subs:
                     try:
                         player.sub_add(s["url"], "auto", s.get("label") or "Externa", s.get("lang") or "")
@@ -667,6 +679,7 @@ class MpvPlayerWidget(QWidget):
             self.seek(target, relative=False)
 
     def stop(self) -> None:
+        self._playback_id += 1
         self._poll_timer.stop()
         if self._player:
             try:
@@ -675,6 +688,7 @@ class MpvPlayerWidget(QWidget):
                 pass
 
     def shutdown(self) -> None:
+        self._playback_id += 1
         self._poll_timer.stop()
         if self._player:
             try:

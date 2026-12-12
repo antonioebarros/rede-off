@@ -102,6 +102,7 @@ class MpvAudioEngine(QObject):
     position_changed = Signal(float, float)
     paused_changed = Signal(bool)
     eof_reached = Signal()
+    playback_failed = Signal()
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -143,6 +144,8 @@ class MpvAudioEngine(QObject):
                 reason = None
             if reason == 0:  # EOF natural
                 self.eof_reached.emit()
+            elif reason == 4:
+                self.playback_failed.emit()
 
     def play_url(self, url: str, cookie_header: str = "") -> None:
         self._ignore_eof = True
@@ -152,9 +155,9 @@ class MpvAudioEngine(QObject):
             self.mpv["http-header-fields"] = [f"Cookie: {cookie_header}"] if cookie_header else []
         except Exception:
             pass
+        self._ignore_eof = False
         self.mpv.pause = False
         self.mpv.play(url)
-        self._ignore_eof = False
 
     def toggle_pause(self) -> None:
         self.mpv.pause = not bool(self.mpv.pause)

@@ -8,6 +8,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, QRunnable, QSettings, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QInputDialog,
@@ -78,7 +79,7 @@ class _MediaInfoTask(QRunnable):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, client: TubeeClient):
+    def __init__(self, client: TubeeClient, *, load_library: bool = True):
         super().__init__()
         self.client = client
         self._settings = QSettings("rede-off", "tubee-desktop")
@@ -108,6 +109,8 @@ class MainWindow(QMainWindow):
         self._last_saved_pos = 0.0
         self._prev_id: str | None = None
         self._next_id: str | None = None
+        self._local_files: list[Path] = []
+        self._local_index = 0
 
         self._img_cache: dict[str, bytes] = {}
         self._img_targets: dict[str, list[tuple[int, Callable[[bytes], None]]]] = {}
@@ -187,8 +190,12 @@ class MainWindow(QMainWindow):
         self.btn_vault.clicked.connect(self._toggle_vault)
         self.btn_vault.hide()
 
+        btn_open = QPushButton("Abrir arquivos")
+        btn_open.clicked.connect(self._choose_local_files)
+
         top_layout.addWidget(self.btn_back)
         top_layout.addWidget(self.btn_brand)
+        top_layout.addWidget(btn_open)
         top_layout.addStretch(1)
         top_layout.addWidget(self.search_input)
         top_layout.addWidget(self.btn_search)
@@ -246,6 +253,7 @@ class MainWindow(QMainWindow):
         self.lbl_player_crumb.setStyleSheet("background: transparent; color: #8e97a8; font-size: 11px;")
         self.lbl_player_title = QLabel("")
         self.lbl_player_title.setStyleSheet("background: transparent; font-size: 13.5px; font-weight: 700;")
+        self.lbl_player_title.setTextFormat(Qt.TextFormat.PlainText)
         ph_titles.addWidget(self.lbl_player_crumb)
         ph_titles.addWidget(self.lbl_player_title)
         ph_lay.addLayout(ph_titles, stretch=1)
@@ -262,9 +270,12 @@ class MainWindow(QMainWindow):
         self.player.progress_tick.connect(self._on_progress_tick)
         self.player.fullscreen_requested.connect(self._toggle_fullscreen)
         self.player.toggle_queue_requested.connect(self._toggle_queue)
-        self.player.prev_requested.connect(lambda: self._play_neighbor(self._prev_id))
-        self.player.next_requested.connect(lambda: self._play_neighbor(self._next_id))
-        self.player.eof_reached.connect(lambda: self._play_neighbor(self._next_id))
+        self.player.prev_requested.connect(lambda: self._play_neighbor(-1))
+        self.player.next_requested.connect(lambda: self._play_neighbor(1))
+        self.player.eof_reached.connect(lambda: self._play_neighbor(1))
+        self.player.playback_failed.connect(
+            lambda: self.statusBar().showMessage("Não foi possível reproduzir este vídeo.", 6000)
+        )
         player_left_lay.addWidget(self.player, stretch=1)
 
         player_row.addWidget(player_left, stretch=1)
@@ -299,7 +310,8 @@ class MainWindow(QMainWindow):
 
         self._apply_theme()
         self._setup_shortcuts()
-        QTimer.singleShot(50, self.load_home)
+        if load_library:
+            QTimer.singleShot(50, self.load_home)
 
     # --- Temas e atalhos ---------------------------------------------------
 
@@ -332,6 +344,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence(Qt.Key.Key_Right), self, lambda: self._shortcut_seek(10))
         QShortcut(QKeySequence("M"), self, self._shortcut_mute)
         QShortcut(QKeySequence("/"), self, self._focus_search)
+        QShortcut(QKeySequence.StandardKey.Open, self, self._choose_local_files)
 
     def _focus_search(self) -> None:
         if self.stack.currentIndex() == 0:
@@ -804,9 +817,15 @@ class MainWindow(QMainWindow):
 
     # --- Navegação principal -----------------------------------------------
 
-    def load_home(self) -> None:
+    def _leave_player(self) -> None:
+        self._exit_fullscreen()
         self._flush_progress()
         self.player.stop()
+        self._current_video_id = None
+        self._local_files = []
+
+    def load_home(self) -> None:
+        self._leave_player()
         self.stack.setCurrentIndex(0)
         self._history = []
         self._current_cat_data = None
@@ -826,8 +845,7 @@ class MainWindow(QMainWindow):
         self.scroll.verticalScrollBar().setValue(0)
 
     def load_category(self, cat_id: str, push_history: bool = True) -> None:
-        self._flush_progress()
-        self.player.stop()
+        self._leave_player()
         self.stack.setCurrentIndex(0)
         if push_history:
             self._history.append(("cat", cat_id))
@@ -845,8 +863,7 @@ class MainWindow(QMainWindow):
         if not q:
             self.load_home()
             return
-        self._flush_progress()
-        self.player.stop()
+        self._leave_player()
         self.stack.setCurrentIndex(0)
         self._current_cat_data = None
         self._history.append(("search", q))
@@ -919,6 +936,46 @@ class MainWindow(QMainWindow):
 
     # --- Player ------------------------------------------------------------
 
+    def _choose_local_files(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Abrir vídeos", str(Path.home()),
+            "Vídeo (*.mp4 *.mkv *.webm *.mov *.avi *.m4v *.mpg *.mpeg *.wmv *.flv *.ts *.m2ts *.ogv *.3gp);;Todos os arquivos (*)",
+        )
+        if files:
+            self.open_local_files(files)
+
+    def open_local_files(self, files: list[str]) -> None:
+        paths = [path for name in files if (path := Path(name).absolute()).is_file()]
+        if not paths:
+            self.statusBar().showMessage("Nenhum arquivo local disponível para abrir.", 6000)
+            return
+        self._flush_progress()
+        self._current_video_id = None
+        self._local_files = paths
+        self._open_local_index(0)
+        if len(paths) != len(files):
+            self.statusBar().showMessage("Alguns arquivos não puderam ser abertos.", 6000)
+
+    def _open_local_index(self, index: int) -> None:
+        if not 0 <= index < len(self._local_files):
+            return
+        self._local_index = index
+        path = self._local_files[index]
+        self.setWindowTitle(f"{path.stem} — Tubee")
+        self.lbl_player_crumb.setText("Arquivo local")
+        self.lbl_player_title.setText(path.stem)
+        self.btn_player_watched.hide()
+        self.btn_back.show()
+        self.stack.setCurrentIndex(1)
+        queue = [
+            {"id": i, "title": file.stem, "ext": file.suffix.lower()}
+            for i, file in enumerate(self._local_files)
+        ]
+        self._show_queue(queue, index, self._open_local_index, "FILA LOCAL")
+        self.player.btn_prev.setEnabled(index > 0)
+        self.player.btn_next.setEnabled(index + 1 < len(queue))
+        self.player.play_url(str(path), advance_at_end=index + 1 < len(queue))
+
     def open_video(self, video_id: str) -> None:
         self._flush_progress()
         try:
@@ -928,6 +985,7 @@ class MainWindow(QMainWindow):
             return
 
         v = data["video"]
+        self._local_files = []
         self._current_video_id = v["id"]
         self._current_video_watched = bool(v.get("watched") or float(v.get("progress") or 0.0) >= 0.90)
         self._current_video_duration = float(v.get("duration") or 0.0)
@@ -939,30 +997,11 @@ class MainWindow(QMainWindow):
         crumbs = data.get("crumbs") or []
         self.lbl_player_crumb.setText(" › ".join(c["name"] for c in crumbs) or "Biblioteca")
         self.lbl_player_title.setText(v["title"])
+        self.btn_player_watched.show()
         self._update_player_watched_btn()
-
-        while self.queue_list_layout.count() > 1:
-            item = self.queue_list_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-
-        queue = data.get("queue", [])
-        self.lbl_queue_hdr.setText(f"FILA NA PASTA · {len(queue)}")
-        active_card: QueueCard | None = None
-        for qv in queue:
-            is_active = qv["id"] == v["id"]
-            card = QueueCard(qv, active=is_active)
-            card.clicked.connect(lambda vid=qv["id"]: self.open_video(vid))
-            self.queue_list_layout.insertWidget(self.queue_list_layout.count() - 1, card)
-            if qv.get("thumb_id"):
-                self._request_image(f"/thumb/{qv['thumb_id']}", card.set_pixmap, gen=-1)
-            if is_active:
-                active_card = card
-        if active_card is not None:
-            QTimer.singleShot(50, lambda c=active_card: self.queue_scroll.ensureWidgetVisible(c))
+        self.player.btn_prev.setEnabled(bool(self._prev_id))
+        self.player.btn_next.setEnabled(bool(self._next_id))
+        self._show_queue(data.get("queue", []), v["id"], self.open_video, "FILA NA PASTA")
 
         self._history.append(("watch", v["id"]))
         self.btn_back.show()
@@ -978,16 +1017,40 @@ class MainWindow(QMainWindow):
         ]
         self.player.play_url(self.client.url(v["file_path"]), start_pos=start_pos, external_subs=subs)
 
-    def _play_neighbor(self, vid: str | None) -> None:
-        if vid:
+    def _show_queue(self, queue: list[dict], active_id: int | str, open_item: Callable, heading: str) -> None:
+        while self.queue_list_layout.count() > 1:
+            item = self.queue_list_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+
+        self.lbl_queue_hdr.setText(f"{heading} · {len(queue)}")
+        active_card: QueueCard | None = None
+        for qv in queue:
+            is_active = qv["id"] == active_id
+            card = QueueCard(qv, active=is_active)
+            card.clicked.connect(lambda item_id=qv["id"]: open_item(item_id))
+            self.queue_list_layout.insertWidget(self.queue_list_layout.count() - 1, card)
+            if qv.get("thumb_id"):
+                self._request_image(f"/thumb/{qv['thumb_id']}", card.set_pixmap, gen=-1)
+            if is_active:
+                active_card = card
+        if active_card is not None:
+            QTimer.singleShot(0, active_card, lambda: self.queue_scroll.ensureWidgetVisible(active_card))
+
+    def _play_neighbor(self, step: int) -> None:
+        if self.stack.currentIndex() != 1:
+            return
+        if self._local_files:
+            self._open_local_index(self._local_index + step)
+        elif vid := (self._next_id if step > 0 else self._prev_id):
             self.open_video(vid)
 
     def _go_back(self) -> None:
-        self._exit_fullscreen()
         if self.stack.currentIndex() == 1:
-            self._flush_progress()
-            self.player.stop()
-            self._current_video_id = None
+            self._leave_player()
             self.setWindowTitle("Tubee — biblioteca pessoal")
             if self._history and self._history[-1][0] == "watch":
                 self._history.pop()

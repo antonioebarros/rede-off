@@ -4,9 +4,10 @@ from __future__ import annotations
 import random
 import subprocess
 from pathlib import Path
-from PySide6.QtCore import QObject, QRunnable, QSettings, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QRect, QRunnable, QSettings, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QInputDialog,
@@ -326,7 +327,7 @@ class _CoverTask(QRunnable):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, client: PirataClient):
+    def __init__(self, client: PirataClient, *, load_library: bool = True):
         super().__init__()
         self.client = client
         self._settings = QSettings("rede-off", "radio-pirata")
@@ -342,6 +343,9 @@ class MainWindow(QMainWindow):
         self.engine.position_changed.connect(self._on_pos)
         self.engine.paused_changed.connect(self._on_paused)
         self.engine.eof_reached.connect(self._on_eof)
+        self.engine.playback_failed.connect(
+            lambda: self.statusBar().showMessage("Não foi possível reproduzir esta faixa.", 6000)
+        )
 
         self._queue: list[dict] = []
         self._queue_idx = -1
@@ -367,9 +371,10 @@ class MainWindow(QMainWindow):
 
         central = QWidget()
         self.setCentralWidget(central)
-        root = QHBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
+        self._panel_layout = QHBoxLayout(central)
+        self._panel_layout.setContentsMargins(0, 0, 0, 0)
+        self._panel_layout.setSpacing(0)
+        self._compact_geometry: QRect | None = None
 
         # ---- Painel esquerdo: Player estilo Amberol ----
         self.player_card = QWidget()
@@ -387,6 +392,9 @@ class MainWindow(QMainWindow):
         self.btn_toggle_list.setChecked(True)
         self.btn_toggle_list.clicked.connect(self._toggle_side_panel)
 
+        btn_open = QPushButton("Abrir arquivos")
+        btn_open.clicked.connect(self._choose_local_files)
+
         self.btn_rescan = QPushButton("↻")
         self.btn_rescan.setToolTip("Reescanear músicas")
         self.btn_rescan.clicked.connect(self._rescan)
@@ -400,6 +408,7 @@ class MainWindow(QMainWindow):
         self.btn_theme.clicked.connect(self._toggle_theme)
 
         top_row.addWidget(self.btn_toggle_list)
+        top_row.addWidget(btn_open)
         top_row.addStretch(1)
         top_row.addWidget(self.btn_theme)
         top_row.addWidget(self.btn_rescan)
@@ -418,17 +427,20 @@ class MainWindow(QMainWindow):
         pl.addWidget(self.wave)
 
         self.lbl_title = QLabel("Nenhuma faixa tocando")
+        self.lbl_title.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_title.setWordWrap(True)
         self.lbl_title.setStyleSheet("background: transparent; font-size: 18px; font-weight: 700;")
         pl.addWidget(self.lbl_title)
 
         self.lbl_artist = QLabel("Rádio Pirata")
+        self.lbl_artist.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_artist.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_artist.setStyleSheet("background: transparent; color: #8b929a; font-size: 13px;")
         pl.addWidget(self.lbl_artist)
 
         self.lbl_album = QLabel("escolha uma música na lista")
+        self.lbl_album.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_album.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_album.setWordWrap(True)
         self.lbl_album.setStyleSheet("background: transparent; color: #8b929a; font-size: 12px;")
@@ -511,12 +523,12 @@ class MainWindow(QMainWindow):
         vol_row.addWidget(self.vol_slider, stretch=1)
         pl.addLayout(vol_row)
 
-        root.addWidget(self.player_card)
+        self._panel_layout.addWidget(self.player_card)
 
         self.sep_line = QFrame()
         self.sep_line.setObjectName("sepLine")
         self.sep_line.setFixedWidth(1)
-        root.addWidget(self.sep_line)
+        self._panel_layout.addWidget(self.sep_line)
 
         # ---- Painel direito: Lista / Biblioteca / Playlists ----
         self.side_card = QWidget()
@@ -565,8 +577,12 @@ class MainWindow(QMainWindow):
         self.btn_play_all.setObjectName("btnCyan")
         self.btn_play_all.clicked.connect(self._play_current_album)
         self.btn_play_all.hide()
+        self.btn_start_service = QPushButton("Ligar rádio")
+        self.btn_start_service.clicked.connect(self._start_service)
+        self.btn_start_service.hide()
         lib_nav.addWidget(self.btn_lib_back)
         lib_nav.addWidget(self.lbl_lib_title, stretch=1)
+        lib_nav.addWidget(self.btn_start_service)
         lib_nav.addWidget(self.btn_play_all)
         ll.addLayout(lib_nav)
 
@@ -602,12 +618,15 @@ class MainWindow(QMainWindow):
         pl_lay.addWidget(self.pl_list, stretch=1)
         self.tabs.addTab(pl_tab, "Playlists")
 
-        self.tabs.setCurrentIndex(1)  # Começa na Biblioteca para escolher o som
-        root.addWidget(self.side_card, stretch=1)
+        self.tabs.setCurrentIndex(1 if load_library else 0)
+        self._panel_layout.addWidget(self.side_card, stretch=1)
 
         self._apply_theme()
         self._setup_shortcuts()
-        QTimer.singleShot(50, self._bootstrap)
+        self._library_attempted = load_library
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        if load_library:
+            QTimer.singleShot(50, self._bootstrap)
 
     def _setup_shortcuts(self) -> None:
         QShortcut(QKeySequence(Qt.Key.Key_Space), self, self._shortcut_pause)
@@ -616,6 +635,33 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("M"), self, self._toggle_mute)
         QShortcut(QKeySequence("L"), self, self._toggle_list_shortcut)
         QShortcut(QKeySequence("/"), self, self._focus_search)
+        QShortcut(QKeySequence.StandardKey.Open, self, self._choose_local_files)
+
+    def _choose_local_files(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Abrir músicas", str(Path.home()),
+            "Áudio (*.mp3 *.flac *.ogg *.oga *.opus *.m4a *.m4b *.aac *.wav *.wma *.aiff *.ape *.mka);;Todos os arquivos (*)",
+        )
+        if files:
+            self.open_local_files(files)
+
+    def open_local_files(self, files: list[str]) -> None:
+        paths = [path for name in files if (path := Path(name).absolute()).is_file()]
+        if not paths:
+            self.statusBar().showMessage("Nenhum arquivo local disponível para abrir.", 6000)
+            return
+        self.tabs.setCurrentIndex(0)
+        self._set_queue_and_play([
+            {"title": path.stem, "artist": "Arquivo local", "album": path.parent.name, "local_path": str(path)}
+            for path in paths
+        ], 0)
+        if len(paths) != len(files):
+            self.statusBar().showMessage("Alguns arquivos não puderam ser abertos.", 6000)
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index > 0 and not self._library_attempted:
+            self._library_attempted = True
+            self._bootstrap()
 
     def _shortcut_pause(self) -> None:
         if not self.search_input.hasFocus():
@@ -637,18 +683,41 @@ class MainWindow(QMainWindow):
         self.search_input.selectAll()
 
     def _toggle_side_panel(self, visible: bool) -> None:
-        self.side_card.setVisible(visible)
-        self.sep_line.setVisible(visible)
+        if visible == (not self.side_card.isHidden()):
+            return
         if visible:
-            self.setMinimumWidth(780)
+            compact = self.geometry()
+            self._compact_geometry = compact
+            frame = self.frameGeometry()
+            available = self.screen().availableGeometry()
+            room_left = frame.left() - available.left()
+            room_right = available.right() - frame.right()
+            width = max(compact.width(), min(900, compact.width() + room_left + room_right))
+            extra = width - compact.width()
+            open_left = extra > room_right and room_left > room_right
+            # Só desloca a janela expandida se nenhum lado tiver espaço para a lista toda.
+            preferred_x = compact.x() - extra if open_left else compact.x()
+            left = compact.x() - room_left
+            right = compact.x() + room_right - extra
+            expanded = QRect(max(left, min(preferred_x, right)), compact.y(), width, compact.height())
+
+            direction = QHBoxLayout.Direction.RightToLeft if open_left else QHBoxLayout.Direction.LeftToRight
+            self._panel_layout.setDirection(direction)
             self.setMaximumWidth(16777215)
-            self.player_card.setMaximumWidth(420)
-            self.resize(max(self.width(), 900), self.height())
+            self.player_card.setFixedWidth(compact.width())
+            self.side_card.show()
+            self.sep_line.show()
+            self.setMinimumWidth(min(780, width))
+            self.setGeometry(expanded)
         else:
+            compact = self._compact_geometry or QRect(self.geometry().topLeft(), QSize(390, self.height()))
+            self.side_card.hide()
+            self.sep_line.hide()
+            self.player_card.setMinimumWidth(360)
             self.player_card.setMaximumWidth(16777215)
             self.setMinimumWidth(360)
             self.setMaximumWidth(420)
-            self.resize(390, self.height())
+            self.setGeometry(compact)
 
     def _bootstrap(self) -> None:
         try:
@@ -662,16 +731,15 @@ class MainWindow(QMainWindow):
         self._load_playlists()
 
     def _show_offline(self, msg: str) -> None:
-        resp = QMessageBox.question(
-            self,
-            "Rádio Pirata offline",
-            f"{msg}\n\nDeseja tentar ligar o serviço da Rádio Pirata agora?",
-        )
-        if resp == QMessageBox.StandardButton.Yes:
-            sh = Path(__file__).resolve().parent.parent / "radiox.sh"
-            if sh.is_file():
-                subprocess.Popen([str(sh), "start"])
-                QTimer.singleShot(3000, self._bootstrap)
+        self.lbl_lib_title.setText("Biblioteca offline")
+        self.btn_start_service.show()
+        self.statusBar().showMessage(msg, 6000)
+
+    def _start_service(self) -> None:
+        sh = Path(__file__).resolve().parent.parent / "radiox.sh"
+        if sh.is_file():
+            subprocess.Popen([str(sh), "start"])
+            QTimer.singleShot(3000, self._bootstrap)
 
     def _rescan(self) -> None:
         try:
@@ -739,6 +807,7 @@ class MainWindow(QMainWindow):
         self._lib_mode = "artists"
         self.btn_lib_back.hide()
         self.btn_play_all.hide()
+        self.btn_start_service.hide()
         self.lbl_lib_title.setText("artistas")
         self._cover_targets.clear()
         self.lib_list.clear()
@@ -931,7 +1000,10 @@ class MainWindow(QMainWindow):
         else:
             self._current_cover_path = None
 
-        self.engine.play_url(self.client.stream_url(tr["id"]), self.client.cookie_header())
+        if local_path := tr.get("local_path"):
+            self.engine.play_url(local_path)
+        else:
+            self.engine.play_url(self.client.stream_url(tr["id"]), self.client.cookie_header())
 
     def play_next(self) -> None:
         if not self._queue:

@@ -78,6 +78,15 @@ docker exec -it radiox python -c 'import getpass; from pathlib import Path; from
 
 Todo artista precisa de uma pasta própria: arquivos de áudio colocados direto na pasta de músicas (fora de uma pasta de artista) são ignorados. Na primeira vez a biblioteca é lida em segundo plano, então uma biblioteca grande pode mostrar "Lendo a biblioteca…" por um tempo; nas próximas inicializações é instantâneo, porque a última leitura fica guardada.
 
+## Player desktop no Linux
+
+Instale com `bash pirata/desktop/instalar-pirata.sh`, a partir da raiz do projeto. Para atualizar o
+menu **Abrir com** de uma instalação existente, rode o mesmo comando com `--atalho`.
+Use `--padrao` para definir a Rádio Pirata como player padrão dos formatos de áudio registrados.
+
+Abra músicas pelo gerenciador de arquivos ou pelo botão **Abrir arquivos** (`Ctrl+O`). A seleção
+entra na fila local e toca mesmo com o servidor desligado.
+
 ## No celular
 
 - **QR code:** `./radiox.sh qr` mostra de novo quando quiser.

@@ -1,6 +1,8 @@
 """Componentes visuais reutilizáveis do Tubee Player (PySide6)."""
 from __future__ import annotations
 
+from html import escape
+
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
@@ -615,7 +617,7 @@ class QueueCard(QFrame):
         super().__init__(parent)
         self.setObjectName("queueCardActive" if active else "queueCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(item["title"])
+        self.setToolTip(f"<span>{escape(item['title'])}</span>")
         self.setFixedWidth(264)
 
         outer = QVBoxLayout(self)
@@ -638,6 +640,7 @@ class QueueCard(QFrame):
         col.setSpacing(3)
 
         lbl_title = QLabel(item["title"])
+        lbl_title.setTextFormat(Qt.TextFormat.PlainText)
         lbl_title.setWordWrap(True)
         lbl_title.setMaximumHeight(34)
         lbl_title.setStyleSheet(
