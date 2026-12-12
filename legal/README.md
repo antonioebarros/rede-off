@@ -37,6 +37,16 @@ Precisa de Podman e de um provedor de compose (`sudo apt install podman podman-c
 No **Bazzite** (e outros Fedora Atomic) o Podman já vem instalado; se `podman compose version`
 reclamar, falta só o compose: `pip install --user podman-compose`.
 
+## Lêgal Desktop
+
+No Linux, rode `bash legal/desktop/instalar-legal.sh` na raiz da Rede Off.
+O instalador cria o atalho **Lêgal** e inclui o app em **Abrir com** para PDFs e EPUBs.
+
+- **Biblioteca** acessa as pastas, capas, busca e cofre do Lêgal. Use **Continuar lendo** para retomar um livro, ou **Servidor** para trocar o endereço.
+- **Locais** permite escolher uma pasta de livros ou abrir um PDF ou EPUB mesmo com o servidor desligado. O app guarda a última posição dos arquivos locais no computador.
+- O leitor de EPUB tem sumário e ajuste de fonte. A biblioteca do servidor compartilha a posição por capítulo entre desktop e web. O leitor nativo de PDF tem navegação por página e zoom.
+- O tema padrão é Calma Grafite. Livros do servidor são lidos em memória, com limite de 160 MiB por arquivo.
+
 ## Celular
 
 Com o Livrex rodando, `./livrex.sh qr` desenha um QR code no terminal. Aponte a câmera do
