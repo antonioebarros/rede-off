@@ -49,7 +49,8 @@ PRIMEIRA_VEZ = (
 
 # (pedaço do texto de erro do lab, em minúsculas) -> o que a pessoa deve fazer
 _PADROES = [
-    ("podman-compose", "Faltam programas para rodar os serviços. Abra a aba Assistente: ela instala o que falta para você."),
+    ("pasta do acervo indisponível", "Na aba Pastas, selecione a pasta da Wiki que contém os arquivos .zim."),
+    ("nenhum arquivo .zim", "Confira se a pasta da Wiki contém um arquivo .zim legível."),
     ("falta o compose", "Faltam programas para rodar os serviços. Abra a aba Assistente: ela instala o que falta para você."),
     ("não encontrei o podman", "Faltam programas para rodar os serviços. Abra a aba Assistente: ela instala o que falta para você."),
     ("não achei o 'sudo'",

@@ -93,7 +93,7 @@ class TelaCofres(QWidget):
         self._servicos = None
 
         raiz = QVBoxLayout(self)
-        raiz.setContentsMargins(24, 18, 24, 20)
+        raiz.setContentsMargins(24, 12, 12, 12)
         raiz.setSpacing(12)
 
         cab = QHBoxLayout()

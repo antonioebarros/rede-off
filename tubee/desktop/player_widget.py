@@ -28,304 +28,6 @@ def fmt_time(seconds: float) -> str:
     return f"{m:02d}:{s:02d}"
 
 
-CONTROLS_QSS = """
-QWidget#playerControls {
-    background-color: #12161e;
-    border-top: 1px solid #1e2532;
-    color: #eaedf3;
-    font-family: "Inter", "Noto Sans", "Cantarell", "Ubuntu", sans-serif;
-}
-QLabel {
-    background: transparent;
-    color: #8e97a8;
-    font-size: 12px;
-}
-QPushButton {
-    background-color: transparent;
-    border: none;
-    border-radius: 8px;
-    padding: 6px 10px;
-    color: #9ba5b7;
-    font-size: 12.5px;
-    font-weight: 500;
-}
-QPushButton:hover {
-    background-color: #1c222e;
-    color: #eaedf3;
-}
-QPushButton:pressed {
-    background-color: #161b24;
-}
-QPushButton#btnPlay {
-    background-color: #e0b33a;
-    border: none;
-    border-radius: 8px;
-    color: #171205;
-    font-weight: 700;
-    min-width: 88px;
-}
-QPushButton#btnPlay:hover {
-    background-color: #f2ca5b;
-}
-QComboBox {
-    background-color: #161b24;
-    border: 1px solid #242c3a;
-    border-radius: 8px;
-    padding: 5px 10px;
-    color: #eaedf3;
-    font-size: 12px;
-}
-QComboBox:hover {
-    background-color: #1c222e;
-}
-QComboBox::drop-down {
-    border: none;
-    width: 20px;
-}
-QComboBox QAbstractItemView {
-    background-color: #161b24;
-    border: 1px solid #2a3345;
-    color: #eaedf3;
-    selection-background-color: #242d3d;
-    selection-color: #f2ca5b;
-}
-QSlider::groove:horizontal {
-    height: 4px;
-    background: #242c3a;
-    border-radius: 2px;
-}
-QSlider::sub-page:horizontal {
-    background: #e0b33a;
-    border-radius: 2px;
-}
-QSlider::handle:horizontal {
-    background: #eaedf3;
-    width: 12px;
-    height: 12px;
-    margin: -4px 0;
-    border-radius: 6px;
-}
-QSlider::handle:horizontal:hover {
-    background: #f2ca5b;
-    width: 14px;
-    height: 14px;
-    margin: -5px 0;
-    border-radius: 7px;
-}
-"""
-
-CONTROLS_MPC_QSS = """
-QWidget#playerControls {
-    background-color: #242830;
-    border-top: 1px solid #484f5e;
-    color: #dfe3eb;
-    font-family: "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace;
-}
-QLabel {
-    background: #0e1014;
-    color: #56d28b;
-    border: 1px solid #3c4250;
-    padding: 2px 5px;
-    font-size: 11.5px;
-}
-QPushButton {
-    background-color: #343a46;
-    border: 1px solid #555d70;
-    border-bottom-color: #12151a;
-    border-right-color: #12151a;
-    border-radius: 2px;
-    padding: 5px 9px;
-    color: #e4e7ee;
-    font-size: 12px;
-    font-weight: 600;
-}
-QPushButton:hover { background-color: #424958; }
-QPushButton#btnPlay {
-    background-color: #4eb87a;
-    border: 1px solid #7fe0a6;
-    border-bottom-color: #1c4e31;
-    border-right-color: #1c4e31;
-    color: #07190e;
-    font-weight: 700;
-    min-width: 88px;
-}
-QComboBox {
-    background-color: #1a1d24;
-    border: 1px solid #454c5c;
-    border-radius: 2px;
-    padding: 4px 8px;
-    color: #dfe3eb;
-    font-size: 11.5px;
-}
-QComboBox QAbstractItemView {
-    background-color: #1a1d24;
-    border: 1px solid #454c5c;
-    color: #dfe3eb;
-    selection-background-color: #2d4b3a;
-    selection-color: #56d28b;
-}
-QSlider::groove:horizontal {
-    height: 6px;
-    background: #12151a;
-    border: 1px solid #454c5c;
-    border-radius: 1px;
-}
-QSlider::sub-page:horizontal { background: #4eb87a; }
-QSlider::handle:horizontal {
-    background: #cfd5e0;
-    border: 1px solid #ffffff;
-    border-bottom-color: #484f5e;
-    border-right-color: #484f5e;
-    width: 12px;
-    height: 12px;
-    margin: -4px 0;
-    border-radius: 1px;
-}
-"""
-
-CONTROLS_YT2007_QSS = """
-QWidget#playerControls {
-    background-color: #e6e6e6;
-    border-top: 1px solid #bdbdbd;
-    color: #222222;
-    font-family: "Arial", "Liberation Sans", sans-serif;
-}
-QLabel {
-    background: transparent;
-    color: #444444;
-    font-size: 12px;
-    font-weight: 600;
-}
-QPushButton {
-    background-color: #f4f4f4;
-    border: 1px solid #c2c2c2;
-    border-radius: 3px;
-    padding: 5px 10px;
-    color: #222222;
-    font-size: 12px;
-    font-weight: 600;
-}
-QPushButton:hover { background-color: #ffffff; border-color: #999999; }
-QPushButton#btnPlay {
-    background-color: #e62117;
-    border: 1px solid #b8150d;
-    border-radius: 3px;
-    color: #ffffff;
-    font-weight: 700;
-    min-width: 88px;
-}
-QPushButton#btnPlay:hover { background-color: #ff2e24; }
-QComboBox {
-    background-color: #ffffff;
-    border: 1px solid #c2c2c2;
-    border-radius: 3px;
-    padding: 4px 8px;
-    color: #222222;
-    font-size: 12px;
-}
-QComboBox QAbstractItemView {
-    background-color: #ffffff;
-    border: 1px solid #c2c2c2;
-    color: #222222;
-    selection-background-color: #e62117;
-    selection-color: #ffffff;
-}
-QSlider::groove:horizontal {
-    height: 5px;
-    background: #c8c8c8;
-    border-radius: 2px;
-}
-QSlider::sub-page:horizontal { background: #e62117; border-radius: 2px; }
-QSlider::handle:horizontal {
-    background: #ffffff;
-    border: 1px solid #888888;
-    width: 13px;
-    height: 13px;
-    margin: -4px 0;
-    border-radius: 6px;
-}
-"""
-
-CONTROLS_WINAMP_QSS = """
-QWidget#playerControls {
-    background-color: #232736;
-    border-top: 1px solid #454b66;
-    color: #dfe3ee;
-    font-family: "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace;
-}
-QLabel {
-    background: #000000;
-    color: #00e800;
-    border: 1px solid #454b66;
-    padding: 2px 5px;
-    font-size: 11.5px;
-    font-weight: 700;
-}
-QPushButton {
-    background-color: #34394e;
-    border: 1px solid #555c7a;
-    border-bottom-color: #11131b;
-    border-right-color: #11131b;
-    border-radius: 3px;
-    padding: 5px 9px;
-    color: #dfe3ee;
-    font-size: 11.5px;
-    font-weight: 600;
-}
-QPushButton:hover { background-color: #414761; color: #ffffff; }
-QPushButton#btnPlay {
-    background-color: #c8ccd6;
-    border: 2px solid #eef1f7;
-    border-bottom-color: #5e6372;
-    border-right-color: #5e6372;
-    border-radius: 3px;
-    color: #101218;
-    font-weight: 700;
-    min-width: 88px;
-}
-QComboBox {
-    background-color: #000000;
-    border: 1px solid #454b66;
-    border-radius: 2px;
-    padding: 4px 8px;
-    color: #00e800;
-    font-size: 11.5px;
-}
-QComboBox QAbstractItemView {
-    background-color: #000000;
-    border: 1px solid #454b66;
-    color: #00e800;
-    selection-background-color: #132c52;
-    selection-color: #ffffff;
-}
-QSlider::groove:horizontal {
-    height: 6px;
-    background: #0d0f17;
-    border: 1px solid #424862;
-    border-radius: 2px;
-}
-QSlider::sub-page:horizontal { background: #d8a830; }
-QSlider::handle:horizontal {
-    background: #e8c448;
-    border: 1px solid #fff0a8;
-    border-bottom-color: #6b5414;
-    border-right-color: #6b5414;
-    width: 14px;
-    height: 12px;
-    margin: -4px 0;
-    border-radius: 2px;
-}
-"""
-
-CONTROLS_THEMES = {
-    "tubee": CONTROLS_QSS,
-    "mpc": CONTROLS_MPC_QSS,
-    "yt2007": CONTROLS_YT2007_QSS,
-    "winamp": CONTROLS_WINAMP_QSS,
-    "grafite": "",  # Herda a folha do tema da janela, incluindo os botões em relevo.
-}
-
-
 class VideoSurface(QWidget):
     clicked = Signal()
     double_clicked = Signal()
@@ -454,7 +156,6 @@ class MpvPlayerWidget(QWidget):
         # Barra de controles
         self.controls = QWidget(self)
         self.controls.setObjectName("playerControls")
-        self.controls.setStyleSheet(CONTROLS_QSS)
         ctrl_layout = QVBoxLayout(self.controls)
         ctrl_layout.setContentsMargins(14, 10, 14, 12)
         ctrl_layout.setSpacing(8)
@@ -463,14 +164,15 @@ class MpvPlayerWidget(QWidget):
         seek_row = QHBoxLayout()
         seek_row.setSpacing(10)
         self.lbl_pos = QLabel("00:00")
-        self.lbl_pos.setFixedWidth(54)
+        self.lbl_pos.setMinimumWidth(60)
         self.slider_pos = QSlider(Qt.Orientation.Horizontal)
+        self.slider_pos.setAccessibleName("Posição do vídeo")
         self.slider_pos.setRange(0, 1000)
         self.slider_pos.setCursor(Qt.CursorShape.PointingHandCursor)
         self.slider_pos.sliderPressed.connect(self._on_seek_start)
         self.slider_pos.sliderReleased.connect(self._on_seek_end)
         self.lbl_dur = QLabel("00:00")
-        self.lbl_dur.setFixedWidth(54)
+        self.lbl_dur.setMinimumWidth(60)
         self.lbl_dur.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         seek_row.addWidget(self.lbl_pos)
@@ -479,8 +181,8 @@ class MpvPlayerWidget(QWidget):
         ctrl_layout.addLayout(seek_row)
 
         # Linha 2: Botões + faixas + volume
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(6)
+        transport = QHBoxLayout()
+        transport.setSpacing(6)
 
         self.btn_prev = QPushButton("⏮")
         self.btn_prev.setToolTip("Vídeo anterior")
@@ -500,23 +202,24 @@ class MpvPlayerWidget(QWidget):
         self.btn_next.setToolTip("Próximo vídeo")
         self.btn_next.clicked.connect(self.next_requested.emit)
 
-        btn_row.addWidget(self.btn_prev)
-        btn_row.addWidget(self.btn_back10)
-        btn_row.addWidget(self.btn_play)
-        btn_row.addWidget(self.btn_fwd10)
-        btn_row.addWidget(self.btn_next)
-        btn_row.addSpacing(10)
+        transport.addWidget(self.btn_prev)
+        transport.addWidget(self.btn_back10)
+        transport.addWidget(self.btn_play)
+        transport.addWidget(self.btn_fwd10)
+        transport.addWidget(self.btn_next)
+        transport.addStretch(1)
+        btn_row = QHBoxLayout()
 
         btn_row.addWidget(QLabel("Áudio:"))
         self.combo_audio = QComboBox()
-        self.combo_audio.setMinimumWidth(120)
+        self.combo_audio.setMinimumWidth(80)
         self.combo_audio.setMaximumWidth(180)
         self.combo_audio.currentIndexChanged.connect(self._on_audio_changed)
         btn_row.addWidget(self.combo_audio)
 
         btn_row.addWidget(QLabel("Legenda:"))
         self.combo_sub = QComboBox()
-        self.combo_sub.setMinimumWidth(120)
+        self.combo_sub.setMinimumWidth(80)
         self.combo_sub.setMaximumWidth(180)
         self.combo_sub.currentIndexChanged.connect(self._on_sub_changed)
         btn_row.addWidget(self.combo_sub)
@@ -533,6 +236,7 @@ class MpvPlayerWidget(QWidget):
         self.btn_mute.setToolTip("Silenciar (M)")
         self.btn_mute.clicked.connect(self.toggle_mute)
         self.slider_vol = QSlider(Qt.Orientation.Horizontal)
+        self.slider_vol.setAccessibleName("Volume")
         self.slider_vol.setRange(0, 100)
         self.slider_vol.setValue(100)
         self.slider_vol.setFixedWidth(84)
@@ -547,10 +251,11 @@ class MpvPlayerWidget(QWidget):
         self.btn_full.setToolTip("Tela cheia (F)")
         self.btn_full.clicked.connect(self.fullscreen_requested.emit)
 
-        btn_row.addWidget(self.btn_mute)
-        btn_row.addWidget(self.slider_vol)
-        btn_row.addWidget(self.btn_queue)
-        btn_row.addWidget(self.btn_full)
+        ctrl_layout.addLayout(transport)
+        transport.addWidget(self.btn_mute)
+        transport.addWidget(self.slider_vol)
+        transport.addWidget(self.btn_queue)
+        transport.addWidget(self.btn_full)
         ctrl_layout.addLayout(btn_row)
 
         layout.addWidget(self.controls)
@@ -714,9 +419,6 @@ class MpvPlayerWidget(QWidget):
 
     def current_progress(self) -> tuple[float, float]:
         return self._position, self._duration
-
-    def set_theme(self, name: str) -> None:
-        self.controls.setStyleSheet(CONTROLS_THEMES.get(name, CONTROLS_QSS))
 
     def _show_osd(self, text: str) -> None:
         if not self._player:

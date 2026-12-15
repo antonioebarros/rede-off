@@ -28,7 +28,6 @@ from themes import (
     LANG_FLAGS,
     MEDIA_TYPE_LABELS,
     STATUS_LABELS,
-    THEME_TOKENS,
     fmt_duration_long,
     fmt_size,
 )
@@ -59,7 +58,7 @@ def _make_pill(text: str, bg: str, border: str, fg: str, bold: bool = True) -> Q
     weight = "700" if bold else "500"
     lbl.setStyleSheet(
         f"background: {bg}; border: 1px solid {border}; border-radius: 6px;"
-        f" padding: 3px 9px; color: {fg}; font-size: 11.5px; font-weight: {weight};"
+        f" padding: 3px 9px; color: {fg}; font-size: 12px; font-weight: {weight};"
     )
     lbl.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     lbl.adjustSize()
@@ -77,13 +76,11 @@ class HeroCardWidget(QFrame):
     def __init__(
         self,
         cat_data: dict,
-        theme_key: str = "tubee",
         show_mediainfo: bool = True,
         parent=None,
     ):
         super().__init__(parent)
         self.cat_data = cat_data
-        self._theme_key = theme_key
         self._show_mediainfo = show_mediainfo
         self._banner_pix: QPixmap | None = None
         self._banner_scaled: QPixmap | None = None
@@ -97,13 +94,6 @@ class HeroCardWidget(QFrame):
         self.setStyleSheet("QFrame#heroCard { background: transparent; border: none; }")
 
         self._build_ui()
-
-    def _tokens(self) -> dict[str, str]:
-        return THEME_TOKENS.get(self._theme_key, THEME_TOKENS["tubee"])
-
-    def set_theme(self, theme_key: str) -> None:
-        self._theme_key = theme_key
-        self.update()
 
     def set_grid_bytes(self, data: bytes) -> None:
         if self.poster.set_pixmap_bytes(data):
@@ -149,7 +139,6 @@ class HeroCardWidget(QFrame):
         return videos[0]["id"], "▶ Assistir"
 
     def _build_ui(self) -> None:
-        tok = self._tokens()
         meta = self.cat_data.get("meta") or {}
         mtype = (meta.get("media_type") or "").lower()
         is_course = mtype == "curso"
@@ -170,23 +159,23 @@ class HeroCardWidget(QFrame):
         poster_frame = QFrame()
         poster_frame.setFixedSize(170, 244)
         poster_frame.setStyleSheet(
-            "QFrame { background: #0c1018; border: 1px solid rgba(255, 255, 255, 34); border-radius: 12px; }"
+            "QFrame { background: #101113; border: 1px solid rgba(255, 255, 255, 34); border-radius: 12px; }"
         )
         pf_lay = QVBoxLayout(poster_frame)
         pf_lay.setContentsMargins(1, 1, 1, 1)
         pf_lay.setSpacing(0)
 
-        self.poster = RoundedImageWidget("🎬", radius=11, top_only=False, bg_color="#0c1018")
+        self.poster = RoundedImageWidget("🎬", radius=11, top_only=False, bg_color="#101113")
         self.poster.setFixedSize(166, 240)
         pf_lay.addWidget(self.poster)
 
         status_key = (meta.get("status") or "").lower()
         if status_key in STATUS_LABELS:
-            badge_bg = "#d922863a" if status_key == "concluido" else "#d9e0b33a"
-            badge_fg = "#ffffff" if status_key == "concluido" else "#171205"
+            badge_bg = "#d922863a" if status_key == "concluido" else ""
+            badge_fg = "#ffffff" if status_key == "concluido" else "#111315"
             self.poster.set_badge("tl", STATUS_LABELS[status_key].upper(), bg=badge_bg, fg=badge_fg)
         elif mtype in MEDIA_TYPE_LABELS:
-            self.poster.set_badge("tl", MEDIA_TYPE_LABELS[mtype].upper(), bg="#d9e0b33a", fg="#171205")
+            self.poster.set_badge("tl", MEDIA_TYPE_LABELS[mtype].upper(), bg="", fg="#111315")
 
         total_sz = fmt_size(int(self.cat_data.get("total_size_bytes") or 0))
         if total_sz:
@@ -211,7 +200,7 @@ class HeroCardWidget(QFrame):
         btn_home.setStyleSheet(
             "QPushButton { background: transparent; border: none; padding: 0; color: #b4bece;"
             " font-size: 11px; font-weight: 700; letter-spacing: 0.5px; }"
-            "QPushButton:hover { color: #f2ca5b; }"
+            "QPushButton:hover { color: palette(highlight); }"
         )
         btn_home.clicked.connect(lambda: self.crumb_clicked.emit(""))
         crumb_row.addWidget(btn_home)
@@ -219,14 +208,14 @@ class HeroCardWidget(QFrame):
         crumbs = self.cat_data.get("crumbs") or []
         for idx, c in enumerate(crumbs[:-1]):
             sep = QLabel("›")
-            sep.setStyleSheet("background: transparent; color: #6f7a8e; font-size: 11px; padding: 0 2px;")
+            sep.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 11px; padding: 0 2px;")
             crumb_row.addWidget(sep)
             btn_c = QPushButton(c["name"].upper())
             btn_c.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_c.setStyleSheet(
                 "QPushButton { background: transparent; border: none; padding: 0; color: #b4bece;"
                 " font-size: 11px; font-weight: 700; letter-spacing: 0.5px; }"
-                "QPushButton:hover { color: #f2ca5b; }"
+                "QPushButton:hover { color: palette(highlight); }"
             )
             btn_c.clicked.connect(lambda _checked=False, cid=c["id"]: self.crumb_clicked.emit(cid))
             crumb_row.addWidget(btn_c)
@@ -245,21 +234,21 @@ class HeroCardWidget(QFrame):
 
         # Título + Ano
         display_name = self.cat_data.get("display_name") or self.cat_data.get("name") or ""
-        year = (meta.get("year") or "").strip()
+        year = str(meta.get("year") or "").strip()
         title_html = f'<span style="color:#f5f7fb;">{self._esc(display_name)}</span>'
         if year:
             title_html += f' <span style="color:#9ba6ba; font-weight:400;">({self._esc(year)})</span>'
         lbl_title = QLabel(title_html)
         lbl_title.setWordWrap(True)
         lbl_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        lbl_title.setStyleSheet("background: transparent; font-size: 22px; font-weight: 800; padding: 2px 0;")
+        lbl_title.setStyleSheet("background: transparent; font-size: 24px; font-weight: 600; padding: 2px 0;")
         center_col.addWidget(lbl_title)
 
         # Pílulas técnicas (preenchidas quando MediaInfo chegar + dados iniciais)
         self.tech_pills_box = FlowContainer(h_spacing=7, v_spacing=6)
         if mtype in MEDIA_TYPE_LABELS:
             self.tech_pills_box.add_widget(
-                _make_pill(MEDIA_TYPE_LABELS[mtype], "rgba(224,179,58,36)", "rgba(224,179,58,120)", "#f4d16c")
+                _make_pill(MEDIA_TYPE_LABELS[mtype], "rgba(255,255,255,14)", "rgba(255,255,255,34)", "palette(highlight)")
             )
         center_col.addWidget(self.tech_pills_box)
 
@@ -303,7 +292,7 @@ class HeroCardWidget(QFrame):
             l1 = QLabel(f"Progresso do curso: {watched_v} de {total_v} aulas concluídas")
             l1.setStyleSheet("background: transparent; border: none; color: #e6ebf5; font-size: 12px; font-weight: 600;")
             l2 = QLabel(f"{pct}%")
-            l2.setStyleSheet(f"background: transparent; border: none; color: {tok['accent']}; font-size: 12px; font-weight: 800;")
+            l2.setStyleSheet(f"background: transparent; border: none; color: palette(highlight); font-size: 12px; font-weight: 800;")
             ch.addWidget(l1)
             ch.addStretch(1)
             ch.addWidget(l2)
@@ -315,7 +304,7 @@ class HeroCardWidget(QFrame):
             pbar.setFixedHeight(6)
             pbar.setStyleSheet(
                 f"QProgressBar {{ background: rgba(255,255,255,22); border: none; border-radius: 3px; }}"
-                f"QProgressBar::chunk {{ background: {tok['accent']}; border-radius: 3px; }}"
+                f"QProgressBar::chunk {{ background: palette(highlight); border-radius: 3px; }}"
             )
             cl.addWidget(pbar)
             center_col.addWidget(cbox)
@@ -332,11 +321,11 @@ class HeroCardWidget(QFrame):
             rl.setContentsMargins(11, 6, 12, 6)
             rl.setSpacing(10)
             rl_num = QLabel(f"{float(rating):.1f}".replace(".", ",") + " / 10")
-            rl_num.setStyleSheet("background: transparent; border: none; color: #f2ca5b; font-size: 14px; font-weight: 800;")
+            rl_num.setStyleSheet("background: transparent; border: none; color: palette(highlight); font-size: 14px; font-weight: 800;")
             rl_stars = QLabel(stars_str)
-            rl_stars.setStyleSheet("background: transparent; border: none; color: #f2ca5b; font-size: 14px; letter-spacing: 2px;")
+            rl_stars.setStyleSheet("background: transparent; border: none; color: palette(highlight); font-size: 14px; letter-spacing: 2px;")
             rl_lbl = QLabel("SUA NOTA")
-            rl_lbl.setStyleSheet("background: transparent; border: none; color: #95a0b4; font-size: 10px; font-weight: 700;")
+            rl_lbl.setStyleSheet("background: transparent; border: none; color: #b3b3b6; font-size: 10px; font-weight: 700;")
             rl.addWidget(rl_lbl)
             rl.addWidget(rl_num)
             rl.addWidget(rl_stars)
@@ -353,16 +342,16 @@ class HeroCardWidget(QFrame):
             self.lbl_synopsis.setWordWrap(True)
             self.lbl_synopsis.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             self.lbl_synopsis.setStyleSheet(
-                "background: transparent; color: #cfd6e3; font-size: 12.5px;"
+                "background: transparent; color: #f5f3ed; font-size: 15px;"
             )
             center_col.addWidget(self.lbl_synopsis)
             if len(synopsis) > 240:
                 self.btn_more_syn = QPushButton("Ler mais")
                 self.btn_more_syn.setCursor(Qt.CursorShape.PointingHandCursor)
                 self.btn_more_syn.setStyleSheet(
-                    "QPushButton { background: transparent; border: none; padding: 0; color: #f2ca5b;"
-                    " font-size: 11.5px; font-weight: 600; text-align: left; }"
-                    "QPushButton:hover { color: #ffe082; }"
+                    "QPushButton { background: transparent; border: none; padding: 0; color: palette(highlight);"
+                    " font-size: 12px; font-weight: 600; text-align: left; }"
+                    "QPushButton:hover { color: palette(highlight); }"
                 )
                 self.btn_more_syn.clicked.connect(self._toggle_synopsis)
                 center_col.addWidget(self.btn_more_syn, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -372,7 +361,7 @@ class HeroCardWidget(QFrame):
         else:
             hint = QLabel("Sem sinopse cadastrada — clique em \"Editar informações\" para adicionar detalhes da obra ou curso.")
             hint.setWordWrap(True)
-            hint.setStyleSheet("background: transparent; color: #8c96aa; font-size: 12px; font-style: italic;")
+            hint.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 12px; font-style: italic;")
             center_col.addWidget(hint)
 
         center_col.addStretch(1)
@@ -400,7 +389,7 @@ class HeroCardWidget(QFrame):
         pct_total = int(round((watched_v / total_v) * 100)) if total_v > 0 else 0
         stats_row.addWidget(self._stat_tile(str(total_v), "AULAS" if is_course else "VÍDEOS", "#5fa8ff"))
         stats_row.addWidget(self._stat_tile(str(watched_v), "VISTOS", "#3ecf8e"))
-        stats_row.addWidget(self._stat_tile(f"{pct_total}%", "CONCLUÍDO", "#f2ca5b"))
+        stats_row.addWidget(self._stat_tile(f"{pct_total}%", "CONCLUÍDO", "palette(highlight)"))
         right_col.addLayout(stats_row)
 
         btn_edit = QPushButton("✏ Editar informações")
@@ -425,13 +414,13 @@ class HeroCardWidget(QFrame):
         mi_hdr.setContentsMargins(0, 0, 0, 0)
         lbl_mi = QLabel("MEDIAINFO")
         lbl_mi.setStyleSheet(
-            "background: transparent; color: #96a2b8; font-size: 10.5px; font-weight: 800; letter-spacing: 1px;"
+            "background: transparent; color: #96a2b8; font-size: 12px; font-weight: 800; letter-spacing: 1px;"
         )
         self.btn_mi_toggle = QPushButton()
         self.btn_mi_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_mi_toggle.setStyleSheet(
             "QPushButton { background: transparent; border: none; padding: 2px 4px; color: #7bb6ff;"
-            " font-size: 11.5px; font-weight: 600; }"
+            " font-size: 12px; font-weight: 600; }"
             "QPushButton:hover { color: #a8d0ff; }"
         )
         self.btn_mi_toggle.clicked.connect(self._toggle_mediainfo)
@@ -441,13 +430,12 @@ class HeroCardWidget(QFrame):
         root.addLayout(mi_hdr)
 
         self.mi_body = QWidget()
-        self.mi_body.setStyleSheet("background: transparent;")
         self.mi_layout = QHBoxLayout(self.mi_body)
         self.mi_layout.setContentsMargins(0, 0, 0, 0)
         self.mi_layout.setSpacing(22)
 
         self.lbl_mi_loading = QLabel("Lendo informações técnicas dos vídeos (ffprobe)...")
-        self.lbl_mi_loading.setStyleSheet("background: transparent; color: #8c96aa; font-size: 12px;")
+        self.lbl_mi_loading.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 12px;")
         self.mi_layout.addWidget(self.lbl_mi_loading)
         root.addWidget(self.mi_body)
 
@@ -468,7 +456,7 @@ class HeroCardWidget(QFrame):
         v.setStyleSheet(f"background: transparent; border: none; color: {accent}; font-size: 14px; font-weight: 800;")
         t = QLabel(label)
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        t.setStyleSheet("background: transparent; border: none; color: #95a0b4; font-size: 8.5px; font-weight: 700;")
+        t.setStyleSheet("background: transparent; border: none; color: #b3b3b6; font-size: 8.5px; font-weight: 700;")
         l.addWidget(v)
         l.addWidget(t)
         return f
@@ -520,7 +508,7 @@ class HeroCardWidget(QFrame):
         mtype = (meta.get("media_type") or "").lower()
         if mtype in MEDIA_TYPE_LABELS:
             self.tech_pills_box.add_widget(
-                _make_pill(MEDIA_TYPE_LABELS[mtype], "rgba(224,179,58,36)", "rgba(224,179,58,120)", "#f4d16c")
+                _make_pill(MEDIA_TYPE_LABELS[mtype], "rgba(255,255,255,14)", "rgba(255,255,255,34)", "palette(highlight)")
             )
         vinfo = data.get("video") or {}
         audio_tracks = data.get("audio") or []
@@ -560,13 +548,12 @@ class HeroCardWidget(QFrame):
             msg = data.get("_error") or "Sem vídeos analisáveis nesta pasta."
             empty = QLabel(msg)
             empty.setWordWrap(True)
-            empty.setStyleSheet("background: transparent; color: #8c96aa; font-size: 12px;")
+            empty.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 12px;")
             self.mi_layout.addWidget(empty)
             return
 
         # Coluna 1: VÍDEO
         col_v = QWidget()
-        col_v.setStyleSheet("background: transparent;")
         lv = QVBoxLayout(col_v)
         lv.setContentsMargins(0, 0, 0, 0)
         lv.setSpacing(4)
@@ -597,7 +584,6 @@ class HeroCardWidget(QFrame):
 
         # Coluna 2: ÁUDIO
         col_a = QWidget()
-        col_a.setStyleSheet("background: transparent;")
         la = QVBoxLayout(col_a)
         la.setContentsMargins(0, 0, 0, 0)
         la.setSpacing(6)
@@ -606,7 +592,7 @@ class HeroCardWidget(QFrame):
 
         if not audio_tracks:
             na = QLabel("Sem faixa de áudio detectada")
-            na.setStyleSheet("background: transparent; color: #8c96aa; font-size: 11.5px;")
+            na.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 12px;")
             la.addWidget(na)
         else:
             for tr in audio_tracks[:4]:
@@ -628,18 +614,17 @@ class HeroCardWidget(QFrame):
                 if tr.get("bitrate_kbps"):
                     aparts.append(f"{tr['bitrate_kbps']} kb/s")
                 ls = QLabel(" · ".join(p for p in aparts if p))
-                ls.setStyleSheet("background: transparent; color: #95a0b4; font-size: 11px;")
+                ls.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 11px;")
                 la.addWidget(ls)
             if len(audio_tracks) > 4:
                 more = QLabel(f"+ {len(audio_tracks) - 4} faixas")
-                more.setStyleSheet("background: transparent; color: #8c96aa; font-size: 11px;")
+                more.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 11px;")
                 la.addWidget(more)
         la.addStretch(1)
         self.mi_layout.addWidget(col_a, stretch=4)
 
         # Coluna 3: LEGENDAS
         col_s = QWidget()
-        col_s.setStyleSheet("background: transparent;")
         ls_lay = QVBoxLayout(col_s)
         ls_lay.setContentsMargins(0, 0, 0, 0)
         ls_lay.setSpacing(6)
@@ -647,7 +632,7 @@ class HeroCardWidget(QFrame):
 
         if not sub_tracks:
             ns = QLabel("Nenhuma legenda")
-            ns.setStyleSheet("background: transparent; color: #8c96aa; font-size: 11.5px;")
+            ns.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 12px;")
             ls_lay.addWidget(ns)
         else:
             chips_w = FlowContainer(h_spacing=6, v_spacing=6)
@@ -700,7 +685,6 @@ class HeroCardWidget(QFrame):
         return self._banner_scaled
 
     def paintEvent(self, _event) -> None:
-        tok = self._tokens()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -711,7 +695,7 @@ class HeroCardWidget(QFrame):
         painter.setClipPath(path)
 
         # Fundo base
-        painter.fillRect(rect, QColor(tok["hero_bg"]))
+        painter.fillRect(rect, QColor("#1c1d20"))
 
         # Banner de fundo
         scaled = self._ensure_scaled_banner(self.size())
@@ -720,22 +704,22 @@ class HeroCardWidget(QFrame):
 
         # Gradiente cinematográfico horizontal (esquerda mais escura para leitura, direita deixa o banner aparecer)
         g_horiz = QLinearGradient(0, 0, rect.width(), 0)
-        g_horiz.setColorAt(0.0, QColor(14, 18, 26, 240))
-        g_horiz.setColorAt(0.42, QColor(14, 18, 26, 218))
-        g_horiz.setColorAt(0.75, QColor(14, 18, 26, 158))
-        g_horiz.setColorAt(1.0, QColor(14, 18, 26, 205))
+        g_horiz.setColorAt(0.0, QColor(16, 17, 19, 240))
+        g_horiz.setColorAt(0.42, QColor(16, 17, 19, 218))
+        g_horiz.setColorAt(0.75, QColor(16, 17, 19, 158))
+        g_horiz.setColorAt(1.0, QColor(16, 17, 19, 205))
         painter.fillRect(rect, g_horiz)
 
         # Gradiente vertical (escurece suavemente o rodapé onde fica o MediaInfo)
         g_vert = QLinearGradient(0, 0, 0, rect.height())
-        g_vert.setColorAt(0.0, QColor(14, 18, 26, 70))
-        g_vert.setColorAt(0.55, QColor(14, 18, 26, 110))
-        g_vert.setColorAt(1.0, QColor(14, 18, 26, 238))
+        g_vert.setColorAt(0.0, QColor(16, 17, 19, 70))
+        g_vert.setColorAt(0.55, QColor(16, 17, 19, 110))
+        g_vert.setColorAt(1.0, QColor(16, 17, 19, 238))
         painter.fillRect(rect, g_vert)
 
         # Borda sutil
         painter.setClipping(False)
-        pen = QPen(QColor(tok["hero_border"]))
+        pen = QPen(QColor("#48494c"))
         pen.setWidthF(1.0)
         painter.setPen(pen)
         painter.drawPath(path)

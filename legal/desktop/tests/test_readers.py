@@ -59,6 +59,9 @@ class ReadersTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
+    def setUp(self):
+        self.app.setApplicationName("Lêgal tests " + self._testMethodName)
+
     def wait_for(self, predicate, seconds=3):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
@@ -67,6 +70,64 @@ class ReadersTest(unittest.TestCase):
                 return
             time.sleep(0.01)
         self.fail("O leitor não respondeu no tempo esperado")
+
+    def test_fosforo_live_preview_and_restore(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        import book_theme as theme
+
+        settings = QSettings()
+        settings.setValue("server", "http://127.0.0.1:1")
+        settings.remove("fosforo.aparencia.v1")
+        window = MainWindow()
+        self.addCleanup(window.close)
+        window.resize(680, 510)
+        window.show()
+        window.open_local_file(self.epub)
+        self.wait_for(lambda: not window.reader.loading)
+        self.assertEqual((window.color, window.light), ("Menta", 50))
+        window.reader.open_chapter(1)
+        self.wait_for(lambda: not window.reader.loading)
+        font = window.reader.text.document().defaultFont().pointSize()
+        dialog = theme.Appearance(window)
+        dialog.show()
+        self.app.processEvents()
+        for name, color in theme.COLORS.items():
+            swatch = dialog.buttons[name]
+            swatch.setFocus()
+            QTest.keyClick(swatch, Qt.Key.Key_Space)
+            self.app.processEvents()
+            self.assertEqual(swatch.text(), "✓")
+            self.assertEqual(window.reader.next.palette().highlight().color(), QColor(color))
+            self.assertEqual(window.reader.text.document().defaultFont().pointSize(), font)
+            self.assertEqual(window.reader.current, 1)
+        dialog.slider.setFocus()
+        QTest.keyClick(dialog.slider, Qt.Key.Key_Home)
+        self.assertEqual(window.light, 0)
+        samples = []
+        for level in (0, 50, 100):
+            dialog.slider.setValue(level)
+            image = window.bar.grab().toImage()
+            samples.append(image.pixelColor(image.width()//5, image.height()-5).name())
+        self.assertEqual(len(set(samples)), 3)
+        dialog.buttons["Lavanda"].click()
+        dialog.slider.setValue(35)
+        dialog.close()
+        window.close()
+        restored = MainWindow()
+        self.addCleanup(restored.close)
+        self.assertEqual((restored.color, restored.light), ("Lavanda", 35))
+
+    def test_fast_reader_switch_and_close(self):
+        QSettings().setValue("server", "http://127.0.0.1:1")
+        window = MainWindow()
+        window.show()
+        window.open_local_file(self.epub)
+        old = window.reader
+        window.open_local_file(self.pdf)
+        self.assertTrue(old.isHidden())
+        window.close()
+        self.assertEqual(self.app.legal_pdf_pool.activeThreadCount(), 0)
 
     def test_epub_cfi_and_resources(self):
         book = Epub(self.epub)

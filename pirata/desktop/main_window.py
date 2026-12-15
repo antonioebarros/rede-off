@@ -1,12 +1,15 @@
-"""Janela principal da Rádio Pirata estilo Amberol (PySide6 + libmpv)."""
+"""Janela principal da Rádio Pirata com o tema Fósforo (PySide6 + libmpv)."""
 from __future__ import annotations
 
 import random
+import re
 import subprocess
+import sys
 from pathlib import Path
 from PySide6.QtCore import QObject, QRect, QRunnable, QSettings, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QPalette, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -30,286 +33,9 @@ from audio_visualizer import WaveformBars
 
 ICON_PATH = Path(__file__).resolve().parent.parent / "app" / "static" / "icons" / "icon-512.png"
 
-PIRATA_QSS = """
-QMainWindow, QWidget {
-    background-color: #12151b;
-    color: #e2e6ed;
-    font-family: "Inter", "Noto Sans", "Cantarell", "Ubuntu", sans-serif;
-}
-QWidget#playerCard, QWidget#sideCard {
-    background-color: transparent;
-}
-QFrame#sepLine {
-    background-color: #1e232c;
-    border: none;
-}
-QFrame#transportBox {
-    background-color: transparent;
-    border: none;
-}
-QPushButton {
-    background-color: transparent;
-    border: none;
-    border-radius: 8px;
-    padding: 6px 10px;
-    color: #9ba3b0;
-    font-size: 12.5px;
-    font-weight: 500;
-}
-QPushButton:hover {
-    background-color: #1c212b;
-    color: #e2e6ed;
-}
-QPushButton:checked {
-    background-color: #182b31;
-    color: #2bb8c6;
-}
-QPushButton#btnCyan {
-    background-color: #2bb8c6;
-    border: none;
-    border-radius: 8px;
-    color: #04161a;
-    font-weight: 700;
-}
-QPushButton#btnCyan:hover {
-    background-color: #3ccad8;
-}
-QPushButton#btnPlayMain {
-    background-color: #2bb8c6;
-    border: none;
-    border-radius: 22px;
-    color: #04161a;
-    font-size: 16px;
-    font-weight: 700;
-}
-QPushButton#btnPlayMain:hover {
-    background-color: #3ccad8;
-}
-QLineEdit {
-    background-color: #181c24;
-    border: 1px solid #222732;
-    border-radius: 8px;
-    padding: 8px 12px;
-    color: #e2e6ed;
-    font-size: 12.5px;
-}
-QLineEdit:focus {
-    border-color: #2bb8c6;
-}
-QSlider::groove:horizontal {
-    height: 3px;
-    background: #232833;
-    border-radius: 1px;
-}
-QSlider::sub-page:horizontal {
-    background: #2bb8c6;
-    border-radius: 1px;
-}
-QSlider::handle:horizontal {
-    background: #e2e6ed;
-    width: 11px;
-    height: 11px;
-    margin: -4px 0;
-    border-radius: 5px;
-}
-QTabWidget::pane {
-    border: none;
-    background: transparent;
-}
-QTabBar::tab {
-    background: transparent;
-    color: #8b929a;
-    border: none;
-    border-radius: 8px;
-    padding: 6px 12px;
-    margin-right: 4px;
-    font-size: 12.5px;
-    font-weight: 500;
-}
-QTabBar::tab:hover {
-    background: #1c212b;
-    color: #e2e6ed;
-}
-QTabBar::tab:selected {
-    background: #182b31;
-    color: #2bb8c6;
-    font-weight: 600;
-}
-QListWidget {
-    background: transparent;
-    border: none;
-    outline: none;
-}
-QListWidget::item {
-    padding: 8px 10px;
-    border-bottom: 1px solid #1a1f28;
-    border-radius: 6px;
-    font-size: 12.5px;
-    color: #cfd5df;
-}
-QListWidget::item:hover {
-    background: #1c212b;
-}
-QListWidget::item:selected {
-    background: #182b31;
-    color: #2bb8c6;
-}
-"""
-
-WINAMP_QSS = """
-QMainWindow, QWidget {
-    background-color: #232736;
-    color: #e4e6ec;
-    font-family: "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace;
-}
-QWidget#playerCard, QWidget#sideCard {
-    background-color: #232736;
-}
-QFrame#sepLine {
-    background-color: #10121a;
-    border-left: 1px solid #484e68;
-}
-QFrame#transportBox {
-    background-color: #1b1e2b;
-    border: 1px solid #454b66;
-    border-radius: 3px;
-}
-QPushButton {
-    background-color: #34394e;
-    border: 1px solid #555c7a;
-    border-bottom-color: #11131b;
-    border-right-color: #11131b;
-    border-radius: 3px;
-    padding: 5px 9px;
-    color: #dfe3ee;
-    font-size: 11.5px;
-    font-weight: 600;
-}
-QPushButton:hover {
-    background-color: #414761;
-    color: #ffffff;
-}
-QPushButton:pressed {
-    background-color: #1c202e;
-    border-color: #11131b;
-}
-QPushButton:checked {
-    background-color: #192418;
-    border-color: #00e800;
-    color: #00e800;
-}
-QPushButton#btnCyan {
-    background-color: #d8b448;
-    border: 1px solid #f0d46a;
-    border-bottom-color: #6b5414;
-    border-right-color: #6b5414;
-    border-radius: 3px;
-    color: #141004;
-    font-weight: 700;
-}
-QPushButton#btnCyan:hover {
-    background-color: #e8c658;
-}
-QPushButton#btnPlayMain {
-    background-color: #c8ccd6;
-    border: 2px solid #eef1f7;
-    border-bottom-color: #5e6372;
-    border-right-color: #5e6372;
-    border-radius: 4px;
-    color: #101218;
-    font-size: 15px;
-    font-weight: 700;
-}
-QPushButton#btnPlayMain:hover {
-    background-color: #dce0ea;
-}
-QLineEdit {
-    background-color: #000000;
-    border: 1px solid #454b66;
-    border-radius: 2px;
-    padding: 7px 10px;
-    color: #00e800;
-    font-size: 12px;
-}
-QLineEdit:focus {
-    border-color: #e8c448;
-}
-QSlider::groove:horizontal {
-    height: 6px;
-    background: #0d0f17;
-    border: 1px solid #424862;
-    border-radius: 2px;
-}
-QSlider::sub-page:horizontal {
-    background: #d8a830;
-    border-radius: 1px;
-}
-QSlider::handle:horizontal {
-    background: #e8c448;
-    border: 1px solid #fff0a8;
-    border-bottom-color: #6b5414;
-    border-right-color: #6b5414;
-    width: 14px;
-    height: 12px;
-    margin: -4px 0;
-    border-radius: 2px;
-}
-QTabWidget::pane {
-    border: 1px solid #454b66;
-    background: #000000;
-    border-radius: 2px;
-}
-QTabBar::tab {
-    background: #2c3144;
-    color: #b8bed0;
-    border: 1px solid #4c526e;
-    border-bottom: none;
-    border-top-left-radius: 3px;
-    border-top-right-radius: 3px;
-    padding: 5px 11px;
-    margin-right: 3px;
-    font-size: 11.5px;
-    font-weight: 600;
-}
-QTabBar::tab:hover {
-    background: #383e56;
-    color: #ffffff;
-}
-QTabBar::tab:selected {
-    background: #000000;
-    color: #00e800;
-    border-color: #e8c448;
-    font-weight: 700;
-}
-QListWidget {
-    background: #000000;
-    border: none;
-    outline: none;
-}
-QListWidget::item {
-    padding: 6px 8px;
-    border-bottom: 1px solid #0e170e;
-    border-radius: 0px;
-    font-size: 12px;
-    color: #00e800;
-}
-QListWidget::item:hover {
-    background: #0a1b0a;
-}
-QListWidget::item:selected {
-    background: #132c52;
-    color: #ffffff;
-}
-"""
-
-
-THEMES = {
-    "pirata": ("◐", "Padrão", PIRATA_QSS, "#2bb8c6"),
-    "winamp": ("◈", "Winamp", WINAMP_QSS, "#00e800"),
-}
-_grafite_style = Path(__file__).resolve().parents[2] / "desktop" / "calma-grafite.qss"
-if _grafite_style.is_file():
-    THEMES["grafite"] = ("◧", "Calma Grafite", _grafite_style.read_text(encoding="utf-8"), "#a6b8c5")
+sys.path.append(str(Path(__file__).resolve().parents[2] / "desktop"))
+from fosforo import Appearance, COLORS, GlassPanel, load_appearance, save_appearance, stylesheet
+from radio_theme import RADIO_QSS, ListHeading, RecordCover
 
 
 def _fmt_time(sec: float) -> str:
@@ -341,11 +67,11 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.client = client
         self._settings = QSettings("rede-off", "radio-pirata")
-        self._theme = str(self._settings.value("theme", "pirata"))
-        if self._theme not in THEMES:
-            self._theme = "pirata"
+        self.color, self.light = load_appearance(self._settings)
+        self.accent = COLORS[self.color]
+        self._ended = True
         self.setWindowTitle("Rádio Pirata")
-        self.resize(920, 680)
+        self.resize(1000, 760)
         if ICON_PATH.is_file():
             self.setWindowIcon(QIcon(str(ICON_PATH)))
 
@@ -380,18 +106,18 @@ class MainWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         self._panel_layout = QHBoxLayout(central)
-        self._panel_layout.setContentsMargins(0, 0, 0, 0)
+        self._panel_layout.setContentsMargins(12, 12, 12, 12)
         self._panel_layout.setSpacing(0)
         self._compact_geometry: QRect | None = None
 
-        # ---- Painel esquerdo: Player estilo Amberol ----
-        self.player_card = QWidget()
+        # ---- Painel esquerdo: Player com o tema Fósforo ----
+        self.player_card = GlassPanel()
         self.player_card.setObjectName("playerCard")
-        self.player_card.setMinimumWidth(360)
-        self.player_card.setMaximumWidth(420)
+        self.player_card.setMinimumWidth(368)
+        self.player_card.setMaximumWidth(448)
         pl = QVBoxLayout(self.player_card)
-        pl.setContentsMargins(22, 16, 22, 20)
-        pl.setSpacing(12)
+        pl.setContentsMargins(16, 16, 16, 16)
+        pl.setSpacing(8)
 
         top_row = QHBoxLayout()
         top_row.setSpacing(8)
@@ -400,19 +126,20 @@ class MainWindow(QMainWindow):
         self.btn_toggle_list.setChecked(True)
         self.btn_toggle_list.clicked.connect(self._toggle_side_panel)
 
-        btn_open = QPushButton("Abrir arquivos")
+        btn_open = QPushButton("Abrir")
+        btn_open.setToolTip("Abrir arquivos de áudio (Ctrl+O)")
         btn_open.clicked.connect(self._choose_local_files)
 
         self.btn_rescan = QPushButton("↻")
-        self.btn_rescan.setToolTip("Reescanear músicas")
         self.btn_rescan.clicked.connect(self._rescan)
 
         self.btn_vault = QPushButton("🔒")
-        self.btn_vault.setToolTip("Cofre")
         self.btn_vault.clicked.connect(self._toggle_vault)
 
-        self.btn_theme = QPushButton("◐")
-        self.btn_theme.clicked.connect(self._toggle_theme)
+        self.btn_theme = QPushButton("◐ Aparência")
+        self.btn_theme.setToolTip("Aparência")
+        self.btn_theme.setAccessibleName("Aparência")
+        self.btn_theme.clicked.connect(self._appearance)
 
         top_row.addWidget(self.btn_toggle_list)
         top_row.addWidget(btn_open)
@@ -422,47 +149,54 @@ class MainWindow(QMainWindow):
         top_row.addWidget(self.btn_vault)
         pl.addLayout(top_row)
 
-        self.lbl_cover = QLabel("♫")
-        self.lbl_cover.setFixedSize(310, 310)
-        self.lbl_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_cover.setStyleSheet(
-            "background: #1d2024; color: #2bb8c6; font-size: 64px; font-weight: 700; border-radius: 10px;"
-        )
-        pl.addWidget(self.lbl_cover, alignment=Qt.AlignmentFlag.AlignHCenter)
+        header = QHBoxLayout()
+        brand = QLabel("Rádio Pirata")
+        brand.setObjectName("brand")
+        header.addWidget(brand)
+        header.addStretch()
+        self.status = QLabel("●  EM ESPERA")
+        self.status.setObjectName("indicator")
+        header.addWidget(self.status)
+        pl.addLayout(header)
+        self.lbl_cover = RecordCover()
+        self.player_card.glow_target = self.lbl_cover
+        pl.addWidget(self.lbl_cover, stretch=1)
 
         self.wave = WaveformBars(count=34, read_level=self.engine.audio_level)
         pl.addWidget(self.wave)
 
-        self.lbl_title = QLabel("Nenhuma faixa tocando")
+        self.lbl_title = QLabel("Escolha uma faixa")
         self.lbl_title.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_title.setWordWrap(True)
-        self.lbl_title.setStyleSheet("background: transparent; font-size: 18px; font-weight: 700;")
+        self.lbl_title.setObjectName("lbl_title")
         pl.addWidget(self.lbl_title)
 
-        self.lbl_artist = QLabel("Rádio Pirata")
+        self.lbl_artist = QLabel("Abra um arquivo ou explore a biblioteca")
         self.lbl_artist.setTextFormat(Qt.TextFormat.PlainText)
+        self.lbl_artist.setWordWrap(True)
         self.lbl_artist.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_artist.setStyleSheet("background: transparent; color: #8b929a; font-size: 13px;")
+        self.lbl_artist.setObjectName("lbl_artist")
         pl.addWidget(self.lbl_artist)
 
-        self.lbl_album = QLabel("escolha uma música na lista")
+        self.lbl_album = QLabel("")
         self.lbl_album.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_album.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_album.setWordWrap(True)
-        self.lbl_album.setStyleSheet("background: transparent; color: #8b929a; font-size: 12px;")
+        self.lbl_album.setObjectName("lbl_album")
+        self.lbl_album.hide()
         pl.addWidget(self.lbl_album)
 
         seek_row = QHBoxLayout()
         seek_row.setSpacing(8)
         self.lbl_pos = QLabel("0:00")
-        self.lbl_pos.setStyleSheet("background: transparent; color: #8b929a; font-size: 11px;")
+        self.lbl_pos.setObjectName("lbl_pos")
         self.seek_slider = QSlider(Qt.Orientation.Horizontal)
         self.seek_slider.setRange(0, 1000)
         self.seek_slider.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
         self.seek_slider.sliderReleased.connect(self._on_seek_released)
         self.lbl_dur = QLabel("0:00")
-        self.lbl_dur.setStyleSheet("background: transparent; color: #8b929a; font-size: 11px;")
+        self.lbl_dur.setObjectName("lbl_dur")
         seek_row.addWidget(self.lbl_pos)
         seek_row.addWidget(self.seek_slider, stretch=1)
         seek_row.addWidget(self.lbl_dur)
@@ -471,7 +205,7 @@ class MainWindow(QMainWindow):
         transport = QFrame()
         transport.setObjectName("transportBox")
         tr_lay = QHBoxLayout(transport)
-        tr_lay.setContentsMargins(10, 10, 10, 10)
+        tr_lay.setContentsMargins(0, 0, 0, 0)
         tr_lay.setSpacing(8)
 
         self.btn_shuffle = QPushButton("aleatório")
@@ -479,16 +213,16 @@ class MainWindow(QMainWindow):
         self.btn_shuffle.clicked.connect(self._toggle_shuffle)
 
         self.btn_prev = QPushButton("⏮")
-        self.btn_prev.setFixedWidth(38)
+        self.btn_prev.setFixedWidth(36)
         self.btn_prev.clicked.connect(self.play_prev)
 
         self.btn_play = QPushButton("▶")
-        self.btn_play.setObjectName("btnPlayMain")
-        self.btn_play.setFixedSize(44, 44)
-        self.btn_play.clicked.connect(self.engine.toggle_pause)
+        self.btn_play.setObjectName("btnPlay")
+        self.btn_play.setFixedSize(64, 44)
+        self.btn_play.clicked.connect(self._toggle_play)
 
         self.btn_next = QPushButton("⏭")
-        self.btn_next.setFixedWidth(38)
+        self.btn_next.setFixedWidth(36)
         self.btn_next.clicked.connect(self.play_next)
 
         self.btn_repeat = QPushButton("repetir")
@@ -541,16 +275,19 @@ class MainWindow(QMainWindow):
         self.side_card = QWidget()
         self.side_card.setObjectName("sideCard")
         sl = QVBoxLayout(self.side_card)
-        sl.setContentsMargins(18, 16, 18, 16)
-        sl.setSpacing(10)
+        sl.setContentsMargins(24, 12, 12, 12)
+        sl.setSpacing(16)
 
         search_row = QHBoxLayout()
         search_row.setSpacing(8)
+        heading = QLabel("Acervo")
+        heading.setObjectName("sectionHeading")
+        sl.addWidget(heading)
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("buscar músicas, álbuns, artistas...")
         self.search_input.returnPressed.connect(self._do_search)
-        btn_search = QPushButton("buscar")
-        btn_search.setObjectName("btnCyan")
+        btn_search = QPushButton("Buscar")
+        btn_search.setObjectName("btnGold")
         btn_search.clicked.connect(self._do_search)
         search_row.addWidget(self.search_input, stretch=1)
         search_row.addWidget(btn_search)
@@ -578,20 +315,22 @@ class MainWindow(QMainWindow):
         self.btn_lib_back = QPushButton("← voltar")
         self.btn_lib_back.clicked.connect(self._lib_go_back)
         self.btn_lib_back.hide()
-        self.lbl_lib_title = QLabel("artistas")
-        self.lbl_lib_title.setStyleSheet("color: #2bb8c6; font-weight: 700; font-size: 13px;")
+        self.lbl_lib_title = ListHeading("Artistas")
+        self.lbl_lib_title.setObjectName("lbl_lib_title")
         self.btn_play_all = QPushButton("▶ tocar tudo")
-        self.btn_play_all.setObjectName("btnCyan")
+        self.btn_play_all.setObjectName("btnGold")
         self.btn_play_all.clicked.connect(self._play_current_album)
         self.btn_play_all.hide()
         self.btn_start_service = QPushButton("Ligar rádio")
+        self.btn_start_service.setObjectName("btnGold")
         self.btn_start_service.clicked.connect(self._start_service)
         self.btn_start_service.hide()
         lib_nav.addWidget(self.btn_lib_back)
-        lib_nav.addWidget(self.lbl_lib_title, stretch=1)
+        lib_nav.addStretch(1)
         lib_nav.addWidget(self.btn_start_service)
         lib_nav.addWidget(self.btn_play_all)
         ll.addLayout(lib_nav)
+        ll.addWidget(self.lbl_lib_title)
 
         self.lib_list = QListWidget()
         self.lib_list.setIconSize(QSize(44, 44))
@@ -609,16 +348,17 @@ class MainWindow(QMainWindow):
         self.btn_pl_back = QPushButton("← playlists")
         self.btn_pl_back.clicked.connect(self._load_playlists)
         self.btn_pl_back.hide()
-        self.lbl_pl_title = QLabel("playlists")
-        self.lbl_pl_title.setStyleSheet("color: #2bb8c6; font-weight: 700; font-size: 13px;")
+        self.lbl_pl_title = ListHeading("Playlists")
+        self.lbl_pl_title.setObjectName("lbl_pl_title")
         self.btn_pl_play = QPushButton("▶ tocar")
-        self.btn_pl_play.setObjectName("btnCyan")
+        self.btn_pl_play.setObjectName("btnGold")
         self.btn_pl_play.clicked.connect(self._play_current_playlist)
         self.btn_pl_play.hide()
         pl_nav.addWidget(self.btn_pl_back)
-        pl_nav.addWidget(self.lbl_pl_title, stretch=1)
+        pl_nav.addStretch(1)
         pl_nav.addWidget(self.btn_pl_play)
         pl_lay.addLayout(pl_nav)
+        pl_lay.addWidget(self.lbl_pl_title)
 
         self.pl_list = QListWidget()
         self.pl_list.itemClicked.connect(self._on_pl_clicked)
@@ -628,12 +368,30 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(1 if load_library else 0)
         self._panel_layout.addWidget(self.side_card, stretch=1)
 
+        for widget, name in ((self.btn_play, "Reproduzir"), (self.btn_next, "Próxima faixa"),
+                             (self.btn_prev, "Faixa anterior"), (self.seek_slider, "Posição da faixa"),
+                             (self.vol_slider, "Volume"), (self.btn_rescan, "Reescanear músicas"),
+                             (self.btn_vault, "Cofre"), (self.search_input, "Buscar músicas, álbuns ou artistas")):
+            widget.setAccessibleName(name)
+            widget.setToolTip(name)
         self._apply_theme()
+        central.setFocus()
         self._setup_shortcuts()
+        for view in (self.lib_list, self.pl_list, self.queue_list):
+            for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                shortcut = QShortcut(QKeySequence(key), view)
+                shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+                shortcut.activated.connect(lambda view=view: self._activate_row(view))
         self._library_attempted = load_library
         self.tabs.currentChanged.connect(self._on_tab_changed)
         if load_library:
             QTimer.singleShot(50, self._bootstrap)
+
+    @staticmethod
+    def _activate_row(view):
+        item = view.currentItem()
+        if item is not None:
+            view.itemClicked.emit(item)
 
     def _setup_shortcuts(self) -> None:
         QShortcut(QKeySequence(Qt.Key.Key_Space), self, self._shortcut_pause)
@@ -672,7 +430,7 @@ class MainWindow(QMainWindow):
 
     def _shortcut_pause(self) -> None:
         if not self.search_input.hasFocus():
-            self.engine.toggle_pause()
+            self._toggle_play()
 
     def _shortcut_seek(self, sec: float) -> None:
         if not self.search_input.hasFocus():
@@ -711,19 +469,19 @@ class MainWindow(QMainWindow):
             direction = QHBoxLayout.Direction.RightToLeft if open_left else QHBoxLayout.Direction.LeftToRight
             self._panel_layout.setDirection(direction)
             self.setMaximumWidth(16777215)
-            self.player_card.setFixedWidth(compact.width())
+            self.player_card.setFixedWidth(compact.width() - 24)
             self.side_card.show()
             self.sep_line.show()
             self.setMinimumWidth(min(780, width))
             self.setGeometry(expanded)
         else:
-            compact = self._compact_geometry or QRect(self.geometry().topLeft(), QSize(390, self.height()))
+            compact = self._compact_geometry or QRect(self.geometry().topLeft(), QSize(436, self.height()))
             self.side_card.hide()
             self.sep_line.hide()
-            self.player_card.setMinimumWidth(360)
+            self.player_card.setMinimumWidth(368)
             self.player_card.setMaximumWidth(16777215)
-            self.setMinimumWidth(360)
-            self.setMaximumWidth(420)
+            self.setMinimumWidth(392)
+            self.setMaximumWidth(448)
             self.setGeometry(compact)
 
     def _bootstrap(self) -> None:
@@ -738,7 +496,7 @@ class MainWindow(QMainWindow):
         self._load_playlists()
 
     def _show_offline(self, msg: str) -> None:
-        self.lbl_lib_title.setText("Biblioteca offline")
+        self.lbl_lib_title.setText("⚠  Biblioteca offline")
         self.btn_start_service.show()
         self.statusBar().showMessage(msg, 6000)
 
@@ -802,12 +560,7 @@ class MainWindow(QMainWindow):
     def _apply_main_cover(self, data: bytes) -> None:
         pix = QPixmap()
         if pix.loadFromData(data):
-            scaled = pix.scaled(
-                self.lbl_cover.size(),
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            self.lbl_cover.setPixmap(scaled)
+            self.lbl_cover.setPixmap(pix)
 
     # ---- Biblioteca & Playlists ----
     def _load_artists(self) -> None:
@@ -815,7 +568,7 @@ class MainWindow(QMainWindow):
         self.btn_lib_back.hide()
         self.btn_play_all.hide()
         self.btn_start_service.hide()
-        self.lbl_lib_title.setText("artistas")
+        self.lbl_lib_title.setText("Artistas")
         self._cover_targets.clear()
         self.lib_list.clear()
         try:
@@ -860,7 +613,15 @@ class MainWindow(QMainWindow):
         self._lib_album = data
         self.btn_lib_back.show()
         self.btn_play_all.show()
-        self.lbl_lib_title.setText(f"{data['artist']} — {data['name']}")
+        artist = (data.get("artist") or "").strip()
+        album = data["name"].strip()
+        # Algumas pastas já trazem o artista no início do nome do álbum.
+        prefix = re.match(rf"{re.escape(artist)}\s+[-–—]\s+(.+)", album, re.IGNORECASE)
+        if artist and prefix:
+            album = f"{album[:len(artist)]} — {prefix.group(1)}"
+        elif artist:
+            album = f"{artist} — {album}"
+        self.lbl_lib_title.setText(album)
         self._cover_targets.clear()
         self.lib_list.clear()
         tracks = data.get("tracks", [])
@@ -929,7 +690,7 @@ class MainWindow(QMainWindow):
         self._pl_current = None
         self.btn_pl_back.hide()
         self.btn_pl_play.hide()
-        self.lbl_pl_title.setText("playlists")
+        self.lbl_pl_title.setText("Playlists")
         self.pl_list.clear()
         try:
             pls = self.client.playlists()
@@ -996,10 +757,11 @@ class MainWindow(QMainWindow):
         self.lbl_title.setText(tr["title"])
         self.lbl_artist.setText(tr.get("artist") or "Artista desconhecido")
         self.lbl_album.setText(tr.get("album") or "")
+        self.lbl_album.setVisible(bool(tr.get("album")))
         self.setWindowTitle(f"{tr['title']} — Rádio Pirata")
 
         self.lbl_cover.clear()
-        self.lbl_cover.setText((tr["title"][:1] or "♫").upper())
+        self._ended = False
         if tr.get("cov") and tr.get("album_id"):
             cov_path = self.client.cover_path("album", tr["album_id"])
             self._current_cover_path = cov_path
@@ -1011,7 +773,7 @@ class MainWindow(QMainWindow):
             self.engine.play_url(local_path)
         else:
             self.engine.play_url(self.client.stream_url(tr["id"]), self.client.cookie_header())
-        self.wave.set_playing(True)
+        self._on_paused(False)
 
     def play_next(self) -> None:
         if not self._queue:
@@ -1035,78 +797,44 @@ class MainWindow(QMainWindow):
             self._play_index(len(self._queue) - 1)
 
     def _on_eof(self) -> None:
-        self.wave.set_playing(False)
+        self._ended = True
+        self._on_paused(True)
         if self._repeat == 2 and self._queue_idx >= 0:
             self._play_index(self._queue_idx)
         else:
             self.play_next()
 
     def _on_playback_failed(self) -> None:
-        self.wave.set_playing(False)
+        self._ended = True
+        self._on_paused(True)
         self.statusBar().showMessage("Não foi possível reproduzir esta faixa.", 6000)
 
-    def _toggle_theme(self) -> None:
-        themes = list(THEMES)
-        self._theme = themes[(themes.index(self._theme) + 1) % len(themes)]
-        self._settings.setValue("theme", self._theme)
-        self._apply_theme()
+    def _appearance(self):
+        dialog = Appearance(self)
+        dialog.exec()
+        dialog.deleteLater()
 
-    def _apply_theme(self) -> None:
-        icon, label, qss, _ = THEMES[self._theme]
-        self.setStyleSheet(qss)
-        self.btn_theme.setText(icon)
-        self.btn_theme.setToolTip(f"Tema: {label} (clique para trocar)")
-        self.wave.set_theme(self._theme)
+    def set_appearance(self, color, light):
+        if (color, light) == (self.color, self.light):
+            return
+        changed = color != self.color
+        self.color, self.light = color, light
+        self.accent = COLORS[color]
+        if changed:
+            self._apply_theme()
+        self.player_card.update()
+        save_appearance(self._settings, color, light)
+
+    def _apply_theme(self):
+        app = QApplication.instance()
+        palette = app.palette()
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(self.accent))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#111315"))
+        app.setPalette(palette)
+        app.setStyleSheet(stylesheet(self.accent, RADIO_QSS))
+        self.wave.set_accent(self.accent)
+        self.lbl_cover.update()
         self._update_repeat_style()
-        if self._theme == "grafite":
-            self.lbl_cover.setStyleSheet(
-                "background: #1a1c1d; color: #8d9ca7; font-size: 64px; font-weight: 700; "
-                "border: 1px solid #414446; border-radius: 5px;"
-            )
-            self.lbl_title.setStyleSheet(
-                "background: #191b1c; color: #e1e3e3; font-size: 16px; font-weight: 700; "
-                "padding: 6px 10px; border: 1px solid #44484a; border-radius: 4px;"
-            )
-            self.lbl_artist.setStyleSheet("color: #c3ccd2; font-size: 13px; font-weight: 600;")
-            self.lbl_album.setStyleSheet("color: #aeb7bd; font-size: 12px;")
-            clock_style = ("background: #191b1c; color: #c6d2db; font-size: 12px; "
-                           "padding: 2px 5px; border: 1px solid #45484a; border-radius: 3px;")
-            self.lbl_pos.setStyleSheet(clock_style)
-            self.lbl_dur.setStyleSheet(clock_style)
-            self.lbl_lib_title.setStyleSheet("color: #bdc7ce; font-weight: 700;")
-            self.lbl_pl_title.setStyleSheet("color: #bdc7ce; font-weight: 700;")
-        elif self._theme == "winamp":
-            self.lbl_cover.setStyleSheet(
-                "background: #000000; color: #00e800; font-size: 64px; font-weight: 700; "
-                "border: 1px solid #454b66; border-radius: 3px;"
-            )
-            self.lbl_title.setStyleSheet(
-                "background: #000000; color: #00e800; font-size: 16px; font-weight: 700; "
-                "padding: 6px 10px; border: 1px solid #454b66; border-radius: 2px;"
-            )
-            self.lbl_artist.setStyleSheet("background: transparent; color: #e8c448; font-size: 12px; font-weight: 600;")
-            self.lbl_album.setStyleSheet("background: transparent; color: #9aa2bc; font-size: 11px;")
-            self.lbl_pos.setStyleSheet(
-                "background: #000000; color: #00e800; font-size: 12px; font-weight: 700; "
-                "padding: 2px 6px; border: 1px solid #454b66;"
-            )
-            self.lbl_dur.setStyleSheet(
-                "background: #000000; color: #00e800; font-size: 12px; font-weight: 700; "
-                "padding: 2px 6px; border: 1px solid #454b66;"
-            )
-            self.lbl_lib_title.setStyleSheet("color: #e8c448; font-weight: 700; font-size: 13px;")
-            self.lbl_pl_title.setStyleSheet("color: #e8c448; font-weight: 700; font-size: 13px;")
-        else:
-            self.lbl_cover.setStyleSheet(
-                "background: #1d2024; color: #2bb8c6; font-size: 64px; font-weight: 700; border-radius: 10px;"
-            )
-            self.lbl_title.setStyleSheet("background: transparent; font-size: 18px; font-weight: 700;")
-            self.lbl_artist.setStyleSheet("background: transparent; color: #8b929a; font-size: 13px;")
-            self.lbl_album.setStyleSheet("background: transparent; color: #8b929a; font-size: 12px;")
-            self.lbl_pos.setStyleSheet("background: transparent; color: #8b929a; font-size: 11px;")
-            self.lbl_dur.setStyleSheet("background: transparent; color: #8b929a; font-size: 11px;")
-            self.lbl_lib_title.setStyleSheet("color: #2bb8c6; font-weight: 700; font-size: 13px;")
-            self.lbl_pl_title.setStyleSheet("color: #2bb8c6; font-weight: 700; font-size: 13px;")
 
     def _toggle_shuffle(self) -> None:
         self._shuffle = self.btn_shuffle.isChecked()
@@ -1119,7 +847,7 @@ class MainWindow(QMainWindow):
 
     def _update_repeat_style(self) -> None:
         if self._repeat:
-            cor = THEMES[self._theme][3]
+            cor = self.accent
             self.btn_repeat.setStyleSheet(f"border-color: {cor}; color: {cor};")
         else:
             self.btn_repeat.setStyleSheet("")
@@ -1147,7 +875,20 @@ class MainWindow(QMainWindow):
             target = (self.seek_slider.value() / 1000.0) * self._duration
             self.engine.seek_abs(target)
 
+    def _toggle_play(self):
+        if not self._queue:
+            self._choose_local_files()
+        elif self._ended:
+            self._play_index(max(0, self._queue_idx))
+        else:
+            self.engine.toggle_pause()
+
     def _on_paused(self, paused: bool) -> None:
+        paused = paused or self._ended
+        state = "EM ESPERA" if self._ended else ("EM PAUSA" if paused else "TOCANDO")
+        self.status.setText(f"●  {state}")
+        self.btn_play.setAccessibleName("Reproduzir" if paused else "Pausar")
+        self.btn_play.setToolTip(self.btn_play.accessibleName())
         self.btn_play.setText("▶" if paused else "⏸")
         self.wave.set_playing(not paused and self._queue_idx >= 0)
 

@@ -205,11 +205,11 @@ class TelaPastas(QWidget):
         self._linhas: list[_LinhaPasta] = []
 
         raiz = QVBoxLayout(self)
-        raiz.setContentsMargins(28, 20, 28, 20)
+        raiz.setContentsMargins(24, 12, 12, 12)
         raiz.setSpacing(12)
 
         titulo = QLabel("Pastas de dados dos serviços")
-        titulo.setStyleSheet("font-size: 16px; font-weight: 600;")
+        titulo.setObjectName("tituloPainel")
         sub = QLabel(
             "Escolha pelo seletor onde cada serviço lê ou grava seus arquivos. "
             "As alterações são salvas no arquivo <code>.env</code> de cada serviço."

@@ -41,8 +41,9 @@ class TelaBackup(QWidget):
         self.cartoes = []
 
         raiz = QVBoxLayout(self)
-        raiz.setContentsMargins(28, 20, 28, 20)
+        raiz.setContentsMargins(24, 12, 12, 12)
         raiz.setSpacing(12)
+        raiz.addWidget(tema.titulo("Backup"))
 
         topo = QHBoxLayout()
         self.estado = QLabel("Lendo…")

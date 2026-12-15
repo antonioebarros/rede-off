@@ -22,9 +22,11 @@ class TelaConfiguracoes(QWidget):
         self.tem_bandeja = tem_bandeja
 
         raiz = QVBoxLayout(self)
-        raiz.setContentsMargins(28, 20, 28, 20)
+        raiz.setContentsMargins(24, 12, 12, 12)
         raiz.setSpacing(2)
+        raiz.addWidget(tema.titulo("Configurações"))
 
+        raiz.addSpacing(12)
         titulo = QLabel("Janela")
         titulo.setStyleSheet("font-size: 16px; font-weight: 600; margin-bottom: 6px;")
         raiz.addWidget(titulo)

@@ -20,13 +20,6 @@ def main():
         icon_file = here.parent / "icone.png"
     icon = QIcon(str(icon_file))
     app.setWindowIcon(icon if not icon.isNull() else QIcon.fromTheme("accessories-dictionary"))
-    theme = here / "calma-grafite.qss"
-    if not theme.is_file():
-        theme = here.parents[1] / "desktop/calma-grafite.qss"
-    app.setStyleSheet(theme.read_text(encoding="utf-8") + """
-QLabel#mensagem { color: #b5bec5; padding: 1px 3px; }
-QSpinBox { background: #191b1c; border: 1px solid #45484a; padding: 5px; }
-""")
     window = MainWindow()
     window.show()
     args = sys.argv[1:]

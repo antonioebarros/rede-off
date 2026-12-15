@@ -62,8 +62,9 @@ class TelaDiagnostico(QWidget):
         self.cartoes = []
 
         raiz = QVBoxLayout(self)
-        raiz.setContentsMargins(28, 20, 28, 20)
+        raiz.setContentsMargins(24, 12, 12, 12)
         raiz.setSpacing(14)
+        raiz.addWidget(tema.titulo("Diagnóstico"))
 
         topo = QHBoxLayout()
         self.resumo = QLabel("Conferindo…")
@@ -121,9 +122,11 @@ class TelaDiagnostico(QWidget):
         if not self._ja_rodou:
             self.conferir()
 
-    def conferir(self):
+    def conferir(self, manter_aviso=False):
         if self._rodando:
             return
+        if not manter_aviso:
+            self.aviso.hide()
         self._rodando = True
         self._ja_rodou = True
         self.btn_de_novo.setEnabled(False)
@@ -140,7 +143,11 @@ class TelaDiagnostico(QWidget):
             self._redesenhar()
             return
         self.itens = dados.get("verificacoes", [])
-        self.resumo.setText(textos.resumo_diag(dados.get("erros", 0), dados.get("avisos", 0)))
+        erros, avisos = dados.get("erros", 0), dados.get("avisos", 0)
+        if not self.aviso.isHidden() and not erros and not avisos:
+            self.resumo.setText("Conserto incompleto")
+        else:
+            self.resumo.setText(textos.resumo_diag(erros, avisos))
         self._redesenhar()
 
     # ---------- consertar ----------
@@ -175,9 +182,10 @@ class TelaDiagnostico(QWidget):
             return
         if not r.ok:
             titulo, fazer = textos.explicar_erro(r.rotulo or "consertar isso", r.erro or r.saida)
-            disse = textos.limpar(r.erro).splitlines()
+            falhas = [ln for ln in r.erro.splitlines() if ln.startswith("✘")]
+            disse = textos.limpar("\n".join(falhas) or r.erro).splitlines()
             self._erro(titulo, (f"“{disse[-1]}”\n\n" if disse else "") + fazer)
-        self.conferir()
+        self.conferir(manter_aviso=not r.ok)
 
     # ---------- desenho ----------
     def _ocupado_mudou(self, ocupado):

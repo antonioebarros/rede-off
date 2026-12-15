@@ -39,8 +39,9 @@ class TelaAssistente(QWidget):
         self._acao = None            # função chamada pelo botão principal
 
         raiz = QVBoxLayout(self)
-        raiz.setContentsMargins(28, 20, 28, 20)
+        raiz.setContentsMargins(24, 12, 12, 12)
         raiz.setSpacing(12)
+        raiz.addWidget(tema.titulo("Assistente"))
         raiz.addWidget(_rotulo(textos.ASSIST_INTRO, mudo=True))
 
         # lista dos passos

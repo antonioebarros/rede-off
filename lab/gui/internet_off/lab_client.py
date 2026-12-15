@@ -9,11 +9,15 @@ telas) são trocados; o `lab` continua igual.
 """
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
+
+
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 @dataclass
@@ -92,7 +96,7 @@ class _Tarefa:
         texto = self._resto[canal] + bytes(dados).decode("utf-8", "replace")
         *linhas, self._resto[canal] = texto.split("\n")
         for ln in linhas:
-            ln = ln.rstrip("\r")
+            ln = _ANSI.sub("", ln.rstrip("\r"))
             (self.saida if canal == "out" else self.erro).append(ln)
             if self.ao_linha:
                 self.ao_linha(ln)
@@ -103,6 +107,7 @@ class _Tarefa:
         self._acabou = True
         self._entrada = None
         for canal in ("out", "err"):          # sobras sem quebra de linha
+            self._resto[canal] = _ANSI.sub("", self._resto[canal])
             if self._resto[canal]:
                 (self.saida if canal == "out" else self.erro).append(self._resto[canal])
                 if self.ao_linha:

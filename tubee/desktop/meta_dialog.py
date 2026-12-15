@@ -43,20 +43,19 @@ class MetaEditDialog(QDialog):
         self.setModal(True)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 18)
+        root.setContentsMargins(24, 24, 24, 24)
         root.setSpacing(14)
 
         hdr = QLabel(f"Personalizar: {cat_data.get('name', '')}")
-        hdr.setStyleSheet("background: transparent; font-size: 17px; font-weight: 700;")
+        hdr.setStyleSheet("background: transparent; font-size: 24px; font-weight: 600;")
         root.addWidget(hdr)
 
         scroll = QScrollArea()
+        scroll.setObjectName("innerScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("background: transparent;")
 
         body_w = QWidget()
-        body_w.setStyleSheet("background: transparent;")
         body_lay = QVBoxLayout(body_w)
         body_lay.setContentsMargins(0, 0, 8, 0)
         body_lay.setSpacing(16)
@@ -65,20 +64,20 @@ class MetaEditDialog(QDialog):
         meta = cat_data.get("meta") or {}
 
         form_box = QFrame()
+        form_box.setObjectName("metaBox")
         form_box.setStyleSheet(
-            "QFrame { background: rgba(255,255,255,6); border: 1px solid rgba(255,255,255,22); border-radius: 10px; }"
+            "QFrame#metaBox { background: rgba(255,255,255,6); border: 1px solid rgba(255,255,255,22); border-radius: 10px; }"
         )
         form = QFormLayout(form_box)
         form.setContentsMargins(16, 14, 16, 14)
-        form.setSpacing(10)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        form.setSpacing(16)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
 
         self.inp_title = QLineEdit(meta.get("display_title") or "")
         self.inp_title.setPlaceholderText(cat_data.get("name") or "Nome de exibição (opcional)")
         form.addRow("Título:", self.inp_title)
 
-        row_type_year = QHBoxLayout()
-        row_type_year.setSpacing(10)
 
         self.cmb_type = QComboBox()
         self.cmb_type.addItem("Automático / Não definido", "")
@@ -88,16 +87,12 @@ class MetaEditDialog(QDialog):
         if idx_t >= 0:
             self.cmb_type.setCurrentIndex(idx_t)
 
-        self.inp_year = QLineEdit(meta.get("year") or "")
+        self.inp_year = QLineEdit(str(meta.get("year") or ""))
         self.inp_year.setPlaceholderText("Ex: 1998 ou 2025")
         self.inp_year.setMaximumWidth(140)
 
-        row_type_year.addWidget(self.cmb_type, stretch=1)
-        lbl_y = QLabel("Ano:")
-        lbl_y.setStyleSheet("background: transparent; border: none;")
-        row_type_year.addWidget(lbl_y)
-        row_type_year.addWidget(self.inp_year)
-        form.addRow("Tipo:", row_type_year)
+        form.addRow("Tipo", self.cmb_type)
+        form.addRow("Ano", self.inp_year)
 
         self.inp_creator = QLineEdit(meta.get("creator") or "")
         self.inp_creator.setPlaceholderText("Estúdio, diretor ou instrutor / plataforma do curso")
@@ -134,10 +129,10 @@ class MetaEditDialog(QDialog):
             self.spin_rating.setEnabled(False)
         self.chk_rating.toggled.connect(self.spin_rating.setEnabled)
 
-        row_status_rating.addWidget(self.cmb_status, stretch=1)
+        form.addRow("Status", self.cmb_status)
         row_status_rating.addWidget(self.chk_rating)
         row_status_rating.addWidget(self.spin_rating)
-        form.addRow("Status:", row_status_rating)
+        form.addRow(row_status_rating)
 
         self.inp_synopsis = QPlainTextEdit(meta.get("synopsis") or "")
         self.inp_synopsis.setPlaceholderText("Sinopse da obra ou descrição / ementa do curso...")
@@ -148,8 +143,9 @@ class MetaEditDialog(QDialog):
 
         # --- Seção 2: Imagens (Capa grid e Banner) ---
         art_box = QFrame()
+        art_box.setObjectName("metaBox")
         art_box.setStyleSheet(
-            "QFrame { background: rgba(255,255,255,6); border: 1px solid rgba(255,255,255,22); border-radius: 10px; }"
+            "QFrame#metaBox { background: rgba(255,255,255,6); border: 1px solid rgba(255,255,255,22); border-radius: 10px; }"
         )
         art_lay = QVBoxLayout(art_box)
         art_lay.setContentsMargins(16, 14, 16, 14)
@@ -162,7 +158,7 @@ class MetaEditDialog(QDialog):
             "direto na pasta de vídeos ou escolher imagens por aqui (salvas no banco local sem alterar seus arquivos)."
         )
         art_hint.setWordWrap(True)
-        art_hint.setStyleSheet("background: transparent; border: none; color: #95a0b4; font-size: 11.5px;")
+        art_hint.setStyleSheet("background: transparent; border: none; color: #b3b3b6; font-size: 12px;")
         art_lay.addWidget(art_title)
         art_lay.addWidget(art_hint)
 

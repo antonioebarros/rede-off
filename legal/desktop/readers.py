@@ -20,8 +20,8 @@ from epub import Epub, MAX_IMAGE
 READING_WIDTH = 820
 READING_MARGIN = 27
 FONT_SIZE_KEY = "epub/font_size"
-PAGE_BACKGROUND = "#2d3134"
-PAGE_TEXT = "#ebe9e4"
+PAGE_BACKGROUND = "#1c1d20"
+PAGE_TEXT = "#f5f3ed"
 
 
 def illustration(image):
@@ -72,10 +72,6 @@ class EpubText(QTextBrowser):
         self.setFrameShape(QTextBrowser.Shape.NoFrame)
         self.setMaximumWidth(READING_WIDTH)
         self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-        self.setStyleSheet(
-            f"QTextBrowser {{ background-color: {PAGE_BACKGROUND}; color: {PAGE_TEXT}; "
-            "border: 1px solid #484d51; }"
-        )
         self.document().setDocumentMargin(READING_MARGIN)
         self.font_size = min(28, max(11, QSettings().value(FONT_SIZE_KEY, 14, type=int)))
         self.apply_font()
@@ -97,6 +93,10 @@ class EpubText(QTextBrowser):
         font.setStyleHint(QFont.StyleHint.Serif)
         font.setFamily("serif")
         font.setPointSize(self.font_size)
+        self.setStyleSheet(
+            f"QTextBrowser {{ background-color: {PAGE_BACKGROUND}; color: {PAGE_TEXT}; "
+            f"font: {self.font_size}pt serif; border: 1px solid #404145; border-radius: 12px; }}"
+        )
         self.document().setDefaultFont(font)
 
     def change_font(self, step):
@@ -143,11 +143,14 @@ class EpubReader(QWidget):
         self.text.verticalScrollBar().valueChanged.connect(self._scrolled)
 
         top = QHBoxLayout()
+        top.setSpacing(8)
         self.previous = button("Anterior", lambda: self.open_chapter(self.current - 1))
         self.next = button("Próximo", lambda: self.open_chapter(self.current + 1))
+        self.next.setObjectName("btnGold")
         top.addWidget(self.previous)
         top.addWidget(self.next)
         self.contents = QComboBox()
+        self.contents.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.contents.setAccessibleName("Sumário")
         for chapter in self.book.chapters:
             self.contents.addItem(chapter.title)
@@ -156,6 +159,7 @@ class EpubReader(QWidget):
         top.addWidget(button("A−", lambda: self.resize_text(-1)))
         top.addWidget(button("A+", lambda: self.resize_text(1)))
         self.count = QLabel()
+        self.count.setObjectName("counter")
         top.addWidget(self.count)
 
         layout = QVBoxLayout(self)
@@ -320,6 +324,7 @@ class PdfReader(QWidget):
         self.label = QLabel("Carregando PDF…")
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.scroller = QScrollArea()
+        self.scroller.setObjectName("pdf")
         self.scroller.setWidgetResizable(True)
         self.scroller.setWidget(self.label)
         self.scroller.setAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -336,10 +341,14 @@ class PdfReader(QWidget):
         self.spin.setPrefix("Página ")
         self.spin.setAccessibleName("Ir para a página")
         self.spin.setKeyboardTracking(False)
+        self.spin.setMinimumWidth(138)
         self.spin.setEnabled(False)
         self.spin.valueChanged.connect(lambda n: self.go(n - 1))
         self.count = QLabel()
+        self.count.setObjectName("counter")
         top = QHBoxLayout()
+        top.setSpacing(8)
+        self.next.setObjectName("btnGold")
         for widget in (self.prev, self.next, self.spin, self.count):
             top.addWidget(widget)
         top.addStretch()

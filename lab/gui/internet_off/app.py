@@ -2,9 +2,9 @@
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QDir, QTimer, Qt
+from PySide6.QtCore import QLockFile, QDir, QSettings, QTimer, Qt
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
+    QApplication, QButtonGroup, QComboBox, QScrollArea, QHBoxLayout, QLabel, QMainWindow, QMenu,
     QMessageBox, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
@@ -34,31 +34,36 @@ class Janela(QMainWindow):
         self._avisou_bandeja = False
         self.setWindowTitle("internet_")
         self.setWindowIcon(tema.icone_app())
-        self.resize(900, 660)
-        self.setMinimumSize(780, 520)
+        self.resize(1100, 760)
+        self.setMinimumSize(640, 500)
+        self.preferencias = QSettings("rede-off", "internet-off")
+        self.color, self.light = tema.load_appearance(self.preferencias)
+        self.accent = tema.COLORS[self.color]
+        tema.aplicar(QApplication.instance(), self.color)
 
         centro = QWidget()
-        col = QVBoxLayout(centro)
-        col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(0)
-
-        cab = QFrame()
-        cab.setObjectName("cabecalhoCentral")
-        cab_col = QVBoxLayout(cab)
-        cab_col.setContentsMargins(24, 14, 24, 10)
-        cab_col.setSpacing(10)
-        marca = QHBoxLayout()
-        logo = QLabel(tema.logo_html(24))
-        logo.setFont(tema.fonte_mono(16, True))
+        self.layout_central = QHBoxLayout(centro)
+        self.layout_central.setContentsMargins(12, 12, 12, 12)
+        self.layout_central.setSpacing(0)
+        self.moldura = tema.GlassPanel()
+        self.layout_central.addWidget(self.moldura)
+        self.menu = QVBoxLayout(self.moldura)
+        self.menu.setContentsMargins(16, 16, 16, 16)
+        self.menu.setSpacing(8)
+        self.logo = QLabel(tema.logo_html(self.accent))
+        self.logo.setFont(tema.fonte_mono(16, True))
+        self.menu.addWidget(self.logo)
         self.pill = QLabel()
         self.pill.hide()
-        marca.addWidget(logo)
-        marca.addStretch()
-        marca.addWidget(self.pill)
-        cab_col.addLayout(marca)
-        cab_l = QHBoxLayout()
-        cab_l.setSpacing(6)
-        cab_col.addLayout(cab_l)
+        self.menu.addWidget(self.pill)
+        self.seletor = QComboBox()
+        self.seletor.setAccessibleName("Tela da central")
+        self.menu.addWidget(self.seletor)
+        self.navegacao = QWidget()
+        nav = QVBoxLayout(self.navegacao)
+        nav.setContentsMargins(0, 0, 0, 0)
+        nav.setSpacing(4)
+        self.menu.addWidget(self.navegacao, 1)
 
         self.pilha = QStackedWidget()
         self.inicio = TelaInicio(cliente)
@@ -71,56 +76,89 @@ class Janela(QMainWindow):
         self.assistente.abrir_aba.connect(self._ir_para)
         self._sugeriu_assistente = False
         self._ligou_ao_abrir = False
-        grupo = QButtonGroup(self)
-        telas = [("Serviços", self.inicio), ("Aparelhos", self.aparelhos), ("Diagnóstico", self.diagnostico), ("Backup", self.backup),
-                 ("Assistente", self.assistente)]
-        for i, (rotulo, tela) in enumerate(telas):
-            self.pilha.addWidget(tela)
-            b = QPushButton(rotulo)
-            b.setObjectName("aba")
-            b.setCheckable(True)
-            b.setChecked(i == 0)
-            grupo.addButton(b, i)
-            cab_l.addWidget(b)
-        grupo.idClicked.connect(self._mudou_aba)
-        self._grupo = grupo
-
-        # Configurações: no canto, junto das abas (índice 5 da pilha)
         self.configuracoes = TelaConfiguracoes(config, tem_bandeja, cliente.lab_path.parent)
-        self.pilha.addWidget(self.configuracoes)
-        b_conf = QPushButton("⚙ Configurações")
-        b_conf.setObjectName("aba")
-        b_conf.setCheckable(True)
-        grupo.addButton(b_conf, 5)
-
-        # Pastas: índice 6 da pilha (não altera os índices 0..5 usados pelo Assistente)
         self.pastas = TelaPastas(cliente)
-        self.pilha.addWidget(self.pastas)
-        b_pastas = QPushButton("Pastas")
-        b_pastas.setObjectName("aba")
-        b_pastas.setCheckable(True)
-        grupo.addButton(b_pastas, 6)
-        cab_l.addWidget(b_pastas)
-
         self.cofres = TelaCofres(cliente)
-        self.pilha.addWidget(self.cofres)
-        b_cofres = QPushButton("Cofres")
-        b_cofres.setObjectName("aba")
-        b_cofres.setCheckable(True)
-        grupo.addButton(b_cofres, 7)
-        cab_l.insertWidget(1, b_cofres)
-
-        cab_l.addStretch(1)
-        cab_l.addWidget(b_conf)
-        col.addWidget(cab)
-        col.addWidget(self.pilha, 1)
+        # Os índices também são usados pelos atalhos do Assistente.
+        self.telas = [self.inicio, self.aparelhos, self.diagnostico, self.backup,
+                      self.assistente, self.configuracoes, self.pastas, self.cofres]
+        for tela in self.telas:
+            area = QScrollArea()
+            area.setObjectName("pagina")
+            area.setWidgetResizable(True)
+            area.setWidget(tela)
+            self.pilha.addWidget(area)
+        self._grupo = QButtonGroup(self)
+        for titulo, itens in (
+            ("REDE", [(0, "Serviços"), (7, "Cofres"), (1, "Aparelhos")]),
+            ("MANUTENÇÃO", [(2, "Diagnóstico"), (3, "Backup"), (4, "Assistente"), (6, "Pastas")]),
+            ("SISTEMA", [(5, "Configurações")]),
+        ):
+            rotulo = QLabel(titulo)
+            rotulo.setObjectName("rotulo")
+            nav.addWidget(rotulo)
+            for indice, nome in itens:
+                b = QPushButton(nome)
+                b.setObjectName("aba")
+                b.setCheckable(True)
+                b.setChecked(indice == 0)
+                self._grupo.addButton(b, indice)
+                nav.addWidget(b)
+                self.seletor.addItem(nome, indice)
+        nav.addStretch(1)
+        self._grupo.idClicked.connect(self._mudou_aba)
+        self.seletor.activated.connect(lambda i: self._ir_para(self.seletor.itemData(i)))
+        self.aparencia = QPushButton("◐  Aparência")
+        self.aparencia.clicked.connect(self._aparencia)
+        self.menu.addWidget(self.aparencia)
+        self.layout_central.addWidget(self.pilha, 1)
         self.setCentralWidget(centro)
+        self._compacta = None
+        centro.setFocus()
+        self._ajustar_menu()
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.atualizar)
         self.timer.start(INTERVALO_VISIVEL)
         cliente.terminou.connect(lambda _r: self.atualizar())
         self.atualizar()
+
+    def _aparencia(self):
+        dialogo = tema.Appearance(self)
+        dialogo.exec()
+        dialogo.deleteLater()
+
+    def set_appearance(self, color, light):
+        if (color, light) == (self.color, self.light):
+            return
+        mudou = color != self.color
+        self.color, self.light = color, light
+        self.accent = tema.COLORS[color]
+        if mudou:
+            tema.aplicar(QApplication.instance(), color)
+            self.logo.setText(tema.logo_html(self.accent))
+        self.moldura.update()
+        tema.save_appearance(self.preferencias, color, light)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "_compacta"):
+            self._ajustar_menu()
+
+    def _ajustar_menu(self):
+        compacta = self.width() < 940 or self.height() < 680
+        self.logo.setVisible(not compacta or self.width() >= 760)
+        if compacta == self._compacta:
+            return
+        self._compacta = compacta
+        direcao = QHBoxLayout.Direction
+        self.layout_central.setDirection(direcao.TopToBottom if compacta else direcao.LeftToRight)
+        self.menu.setDirection(direcao.LeftToRight if compacta else direcao.TopToBottom)
+        self.navegacao.setVisible(not compacta)
+        self.seletor.setVisible(compacta)
+        self.menu.setStretchFactor(self.seletor, 1 if compacta else 0)
+        self.moldura.setMinimumWidth(0 if compacta else 208)
+        self.moldura.setMaximumWidth(16777215 if compacta else 208)
 
     def _ir_para(self, indice):
         botao = self._grupo.button(indice)
@@ -140,7 +178,9 @@ class Janela(QMainWindow):
 
     def _mudou_aba(self, indice):
         self.pilha.setCurrentIndex(indice)
-        tela = self.pilha.widget(indice)
+        self.pilha.currentWidget().verticalScrollBar().setValue(0)
+        self.seletor.setCurrentIndex(self.seletor.findData(indice))
+        tela = self.telas[indice]
         if hasattr(tela, "ao_mostrar"):
             tela.ao_mostrar()
 
@@ -248,7 +288,7 @@ def _bandeja(app, janela: Janela):
 def preparar_app(app: QApplication):
     app.setApplicationName("internet-off")
     app.setDesktopFileName("internet-off")   # liga a janela ao atalho do menu (ícone certo no Wayland)
-    app.setStyleSheet(tema.QSS)
+    tema.aplicar(app, tema.load_appearance(QSettings("rede-off", "internet-off"))[0])
     app.setWindowIcon(tema.icone_app())
 
 

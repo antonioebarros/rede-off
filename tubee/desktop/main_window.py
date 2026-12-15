@@ -6,8 +6,9 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QObject, QRunnable, QSettings, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QPalette, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -27,7 +29,7 @@ from api_client import TubeeClient, TubeeError
 from hero_card import HeroCardWidget
 from meta_dialog import MetaEditDialog
 from player_widget import MpvPlayerWidget
-from themes import THEME_TOKENS, THEMES, fmt_size
+from themes import (Appearance, COLORS, GlassPanel, fmt_size, load_appearance, save_appearance, player_glow, stylesheet)
 from widgets import EpisodeRow, MediaCard, PosterCard, QueueCard, ResponsiveGrid
 
 STATIC_IMG_DIR = Path(__file__).resolve().parent.parent / "app" / "static" / "img"
@@ -83,8 +85,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.client = client
         self._settings = QSettings("rede-off", "tubee-desktop")
-        saved_theme = str(self._settings.value("theme", "tubee"))
-        self._theme_idx = next((i for i, t in enumerate(THEMES) if t[0] == saved_theme), 0)
+        self.color, self.light = load_appearance(self._settings)
+        self.accent = COLORS[self.color]
         self._video_view_mode = str(self._settings.value("video_view_mode", "list"))
         if self._video_view_mode not in ("list", "grid"):
             self._video_view_mode = "list"
@@ -131,9 +133,13 @@ class MainWindow(QMainWindow):
         # Barra superior
         self.topbar = QWidget()
         self.topbar.setObjectName("topbar")
-        top_layout = QHBoxLayout(self.topbar)
-        top_layout.setContentsMargins(18, 11, 18, 11)
-        top_layout.setSpacing(10)
+        header = QVBoxLayout(self.topbar)
+        header.setContentsMargins(24, 12, 24, 12)
+        header.setSpacing(12)
+        top_layout = QHBoxLayout()
+        header.addLayout(top_layout)
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.setSpacing(16)
 
         self.btn_back = QPushButton("← voltar")
         self.btn_back.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -142,8 +148,10 @@ class MainWindow(QMainWindow):
 
         self.btn_brand = QPushButton()
         self.btn_brand.setFlat(True)
+        self.btn_brand.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.btn_brand.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_brand.setStyleSheet("border: none; background: transparent; padding: 0 6px 0 0;")
+        self.btn_brand.setAccessibleName("Tubee — Biblioteca")
         self.btn_brand.clicked.connect(self.load_home)
         brand_row = QHBoxLayout(self.btn_brand)
         brand_row.setContentsMargins(0, 0, 0, 0)
@@ -157,28 +165,27 @@ class MainWindow(QMainWindow):
             logo_lbl.setPixmap(logo_pix)
         else:
             logo_lbl.setText("🐝")
-        logo_lbl.setStyleSheet("background: transparent;")
         self.wordmark = QLabel()
         self.wordmark.setObjectName("wordmark")
         brand_row.addWidget(logo_lbl)
         brand_row.addWidget(self.wordmark)
-        self.btn_brand.setFixedSize(124, 34)
+        self.btn_brand.setFixedSize(152, 40)
 
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("buscar obras, aulas ou vídeos ( / )")
-        self.search_input.setMinimumWidth(240)
-        self.search_input.setMaximumWidth(360)
+        self.search_input.setMinimumWidth(120)
+        self.search_input.setMaximumWidth(640)
         self.search_input.returnPressed.connect(self._do_search)
 
-        self.btn_search = QPushButton("pesquisar")
+        self.btn_search = QPushButton("Pesquisar")
         self.btn_search.setObjectName("btnGold")
         self.btn_search.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_search.clicked.connect(self._do_search)
 
-        self.btn_theme = QPushButton("◐")
+        self.btn_theme = QPushButton("◐  Aparência")
         self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_theme.setToolTip("Mudar tema")
-        self.btn_theme.clicked.connect(self._cycle_theme)
+        self.btn_theme.setToolTip("Aparência")
+        self.btn_theme.clicked.connect(self._appearance)
 
         self.btn_refresh = QPushButton("↻")
         self.btn_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -197,11 +204,18 @@ class MainWindow(QMainWindow):
         top_layout.addWidget(self.btn_brand)
         top_layout.addWidget(btn_open)
         top_layout.addStretch(1)
-        top_layout.addWidget(self.search_input)
-        top_layout.addWidget(self.btn_search)
+
         top_layout.addWidget(self.btn_theme)
         top_layout.addWidget(self.btn_refresh)
         top_layout.addWidget(self.btn_vault)
+        search = QHBoxLayout()
+        search.setSpacing(16)
+        search.addWidget(QLabel("Buscar"))
+        search.addWidget(self.search_input, 4)
+        self.search_input.setAccessibleName("Buscar obras, aulas ou vídeos")
+        search.addWidget(self.btn_search)
+        search.addStretch(1)
+        header.addLayout(search)
         root_layout.addWidget(self.topbar)
 
         # Área principal (Biblioteca vs Player)
@@ -214,14 +228,15 @@ class MainWindow(QMainWindow):
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
 
         outer_browse = QWidget()
+        outer_browse.setObjectName("browse")
         outer_lay = QVBoxLayout(outer_browse)
-        outer_lay.setContentsMargins(24, 18, 24, 28)
+        outer_lay.setContentsMargins(24, 24, 24, 24)
 
-        self.main_panel = QFrame()
+        self.main_panel = GlassPanel()
         self.main_panel.setObjectName("mainPanel")
         self.browse_layout = QVBoxLayout(self.main_panel)
-        self.browse_layout.setContentsMargins(16, 12, 16, 20)
-        self.browse_layout.setSpacing(20)
+        self.browse_layout.setContentsMargins(24, 24, 24, 24)
+        self.browse_layout.setSpacing(24)
 
         outer_lay.addWidget(self.main_panel)
         outer_lay.addStretch(1)
@@ -230,6 +245,7 @@ class MainWindow(QMainWindow):
 
         # Página 1: Player + Cabeçalho do episódio + Fila lateral
         self.player_page = QWidget()
+        self.player_page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         player_row = QHBoxLayout(self.player_page)
         player_row.setContentsMargins(0, 0, 0, 0)
         player_row.setSpacing(0)
@@ -250,7 +266,7 @@ class MainWindow(QMainWindow):
         ph_titles.setContentsMargins(0, 0, 0, 0)
         ph_titles.setSpacing(1)
         self.lbl_player_crumb = QLabel("")
-        self.lbl_player_crumb.setStyleSheet("background: transparent; color: #8e97a8; font-size: 11px;")
+        self.lbl_player_crumb.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 11px;")
         self.lbl_player_title = QLabel("")
         self.lbl_player_title.setStyleSheet("background: transparent; font-size: 13.5px; font-weight: 700;")
         self.lbl_player_title.setTextFormat(Qt.TextFormat.PlainText)
@@ -292,12 +308,11 @@ class MainWindow(QMainWindow):
         queue_layout.addWidget(self.lbl_queue_hdr)
 
         self.queue_scroll = QScrollArea()
+        self.queue_scroll.setObjectName("innerScroll")
         self.queue_scroll.setWidgetResizable(True)
         self.queue_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.queue_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.queue_scroll.setStyleSheet("background: transparent;")
         self.queue_container = QWidget()
-        self.queue_container.setStyleSheet("background: transparent;")
         self.queue_list_layout = QVBoxLayout(self.queue_container)
         self.queue_list_layout.setContentsMargins(0, 0, 4, 0)
         self.queue_list_layout.setSpacing(8)
@@ -309,34 +324,39 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.player_page)
 
         self._apply_theme()
+        self.player.controls.setStyleSheet(player_glow(self.accent, self.light))
         self._setup_shortcuts()
+        self.centralWidget().setFocus()
         if load_library:
             QTimer.singleShot(50, self.load_home)
 
     # --- Temas e atalhos ---------------------------------------------------
 
-    def _current_theme_key(self) -> str:
-        return THEMES[self._theme_idx][0]
+    def _appearance(self):
+        dialog = Appearance(self)
+        dialog.exec()
+        dialog.deleteLater()
 
-    def _cycle_theme(self) -> None:
-        self._theme_idx = (self._theme_idx + 1) % len(THEMES)
-        key, _, _, _ = THEMES[self._theme_idx]
-        self._settings.setValue("theme", key)
-        self._apply_theme()
+    def set_appearance(self, color, light):
+        if (color, light) == (self.color, self.light):
+            return
+        changed = color != self.color
+        self.color, self.light = color, light
+        self.accent = COLORS[color]
+        if changed:
+            self._apply_theme()
+        self.player.controls.setStyleSheet(player_glow(self.accent, self.light))
+        self.main_panel.update()
+        save_appearance(self._settings, color, light)
 
-    def _apply_theme(self) -> None:
-        key, icon, label, qss = THEMES[self._theme_idx]
-        self.setStyleSheet(qss)
-        self.player.set_theme(key)
-        accent = THEME_TOKENS[key]["accent"]
-        self.wordmark.setText(f'Tubee<span style="color:{accent};">_</span>')
-        if self._current_hero is not None:
-            try:
-                self._current_hero.set_theme(key)
-            except RuntimeError:
-                self._current_hero = None
-        self.btn_theme.setText(icon)
-        self.btn_theme.setToolTip(f"Tema: {label} (clique para trocar)")
+    def _apply_theme(self):
+        app = QApplication.instance()
+        palette = app.palette()
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(self.accent))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#111315"))
+        app.setPalette(palette)
+        app.setStyleSheet(stylesheet(self.accent))
+        self.wordmark.setText(f'Tubee<span style="color:{self.accent};">_</span>')
 
     def _setup_shortcuts(self) -> None:
         QShortcut(QKeySequence(Qt.Key.Key_Space), self, self._shortcut_pause)
@@ -364,6 +384,19 @@ class MainWindow(QMainWindow):
     def _shortcut_mute(self) -> None:
         if self.stack.currentIndex() == 1 and not self.search_input.hasFocus():
             self.player.toggle_mute()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, "queue_panel"):
+            return
+        narrow = self.width() < 1050
+        layout = self.player_page.layout()
+        layout.setDirection(layout.Direction.TopToBottom if narrow else layout.Direction.LeftToRight)
+        self.queue_panel.setFixedWidth(292 if not narrow else self.width())
+        self.queue_panel.setMaximumHeight(152 if narrow else 16777215)
+        self.player.btn_full.setText("⛶" if self.width() < 680 else "⛶ Tela cheia")
+        self.btn_theme.setText("◐" if self.width() < 780 else "◐  Aparência")
+        self.btn_theme.setAccessibleName("Aparência")
 
     def _toggle_queue(self) -> None:
         self.queue_panel.setVisible(not self.queue_panel.isVisible())
@@ -458,16 +491,22 @@ class MainWindow(QMainWindow):
         self._clear_browse()
         self._current_cat_data = None
         box = QWidget()
-        box.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(box)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl = QLabel(f"tubee offline\n\n{message}")
+        title = QLabel("⚠  Tubee offline")
+        title.setObjectName("warning")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(title)
+        lbl = QLabel(message)
+        lbl.setTextFormat(Qt.TextFormat.PlainText)
+        lbl.setWordWrap(True)
+        lbl.setMaximumWidth(520)
         lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl.setStyleSheet("background: transparent; color: #8d939f; font-size: 14px;")
-        btn_start = QPushButton("⚡ ligar serviço tubee")
+        lbl.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 14px;")
+        btn_start = QPushButton("Ligar serviço Tubee")
         btn_start.setObjectName("btnGold")
         btn_start.clicked.connect(self._start_tubee_service)
-        btn_retry = QPushButton("tentar novamente")
+        btn_retry = QPushButton("Tentar novamente")
         btn_retry.clicked.connect(self.load_home)
         lay.addWidget(lbl)
         lay.addSpacing(12)
@@ -562,7 +601,7 @@ class MainWindow(QMainWindow):
         return card
 
     def _render_section_title(self, heading: str, count: int | None = None) -> QLabel:
-        text = heading if count is None else f'{heading} <span style="color:#e0b33a;">{count}</span>'
+        text = heading if count is None else f'{heading} <span style="color:#b3b3b6;">{count}</span>'
         lbl = QLabel(text)
         lbl.setObjectName("sectionHeading")
         return lbl
@@ -573,17 +612,16 @@ class MainWindow(QMainWindow):
         self.browse_layout.addWidget(self._render_section_title(heading))
 
         strip_scroll = QScrollArea()
+        strip_scroll.setObjectName("innerScroll")
         strip_scroll.setWidgetResizable(True)
         strip_scroll.setFrameShape(QFrame.Shape.NoFrame)
         strip_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         strip_scroll.setFixedHeight(222)
-        strip_scroll.setStyleSheet("background: transparent;")
 
         row_w = QWidget()
-        row_w.setStyleSheet("background: transparent;")
         row_lay = QHBoxLayout(row_w)
         row_lay.setContentsMargins(0, 0, 0, 8)
-        row_lay.setSpacing(14)
+        row_lay.setSpacing(16)
         for item in items:
             row_lay.addWidget(self._make_video_card(item))
         row_lay.addStretch(1)
@@ -604,7 +642,7 @@ class MainWindow(QMainWindow):
             self.browse_layout.addWidget(pgrid)
 
         if regulars:
-            rgrid = ResponsiveGrid(card_width=236, spacing=14)
+            rgrid = ResponsiveGrid(card_width=236, spacing=16)
             rgrid.set_cards([self._make_folder_card(c) for c in regulars])
             self.browse_layout.addWidget(rgrid)
 
@@ -643,13 +681,11 @@ class MainWindow(QMainWindow):
             hdr_row.addWidget(btn_grid)
 
         hdr_w = QWidget()
-        hdr_w.setStyleSheet("background: transparent;")
         hdr_w.setLayout(hdr_row)
         self.browse_layout.addWidget(hdr_w)
 
         if mode == "list":
             list_box = QWidget()
-            list_box.setStyleSheet("background: transparent;")
             lay = QVBoxLayout(list_box)
             lay.setContentsMargins(0, 0, 0, 0)
             lay.setSpacing(8)
@@ -663,7 +699,7 @@ class MainWindow(QMainWindow):
                 lay.addWidget(row)
             self.browse_layout.addWidget(list_box)
         else:
-            vgrid = ResponsiveGrid(card_width=236, spacing=14)
+            vgrid = ResponsiveGrid(card_width=236, spacing=16)
             vgrid.set_cards([self._make_video_card(v) for v in items])
             self.browse_layout.addWidget(vgrid)
 
@@ -690,7 +726,6 @@ class MainWindow(QMainWindow):
     def _render_folder_header(self, data: dict) -> None:
         """Cabeçalho limpo para pastas puramente organizadoras (ex.: Animes, Cursos)."""
         box = QWidget()
-        box.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(box)
         lay.setContentsMargins(0, 0, 0, 4)
         lay.setSpacing(6)
@@ -706,7 +741,7 @@ class MainWindow(QMainWindow):
         crumb_row.addWidget(btn_home)
         for c in crumbs[:-1]:
             sep = QLabel("›")
-            sep.setStyleSheet("background: transparent; color: #6f7a8e;")
+            sep.setStyleSheet("background: transparent; color: #b3b3b6;")
             crumb_row.addWidget(sep)
             bc = QPushButton(c["name"])
             bc.setObjectName("crumbBtn")
@@ -720,7 +755,7 @@ class MainWindow(QMainWindow):
         title_row.setContentsMargins(0, 0, 0, 0)
         title_row.setSpacing(12)
         lbl = QLabel(data.get("display_name") or data["name"])
-        lbl.setStyleSheet("background: transparent; font-size: 22px; font-weight: 800;")
+        lbl.setStyleSheet("background: transparent; font-size: 24px; font-weight: 600;")
         title_row.addWidget(lbl)
 
         total = int(data.get("total") or 0)
@@ -732,7 +767,7 @@ class MainWindow(QMainWindow):
             sub_parts.append(sz)
         if sub_parts:
             lsub = QLabel(" · ".join(sub_parts))
-            lsub.setStyleSheet("background: transparent; color: #8e97a8; font-size: 13px; padding-top: 4px;")
+            lsub.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 13px; padding-top: 4px;")
             title_row.addWidget(lsub)
 
         title_row.addStretch(1)
@@ -754,7 +789,6 @@ class MainWindow(QMainWindow):
         if self._should_show_hero(data):
             hero = HeroCardWidget(
                 data,
-                theme_key=self._current_theme_key(),
                 show_mediainfo=self._show_mediainfo,
             )
             hero.play_requested.connect(self.open_video)
@@ -841,9 +875,16 @@ class MainWindow(QMainWindow):
 
         self._update_vault_btn(data.get("vault_configured", False), data.get("vault_open", False))
         self._clear_browse()
-        self._render_horizontal_strip("continuar assistindo", data.get("continue_items", []))
-        self._render_categories_section("biblioteca", data.get("categories", []))
-        self._render_videos_section("vídeos na raiz", data.get("videos", []), force_grid=True)
+        count = len(data.get("categories", []))
+        status = QLabel(f"01  /  ACERVO LOCAL     •     {count} {'PASTA' if count == 1 else 'PASTAS'}")
+        status.setObjectName("indicator")
+        self.browse_layout.addWidget(status)
+        if not any(data.get(k) for k in ("continue_items", "categories", "videos")):
+            self.browse_layout.addWidget(self._render_section_title("Biblioteca vazia"))
+            self.browse_layout.addWidget(QLabel("Abra um arquivo ou adicione vídeos à pasta do Tubee."))
+        self._render_horizontal_strip("Continuar assistindo", data.get("continue_items", []))
+        self._render_categories_section("Biblioteca", data.get("categories", []))
+        self._render_videos_section("Vídeos na raiz", data.get("videos", []), force_grid=True)
         self.scroll.verticalScrollBar().setValue(0)
 
     def load_category(self, cat_id: str, push_history: bool = True) -> None:
@@ -877,7 +918,7 @@ class MainWindow(QMainWindow):
             return
 
         self._clear_browse()
-        title = QLabel(f'busca: <span style="color:#f2ca5b;">"{q}"</span>')
+        title = QLabel(f'busca: <span style="color:#f5f3ed;">"{q}"</span>')
         title.setStyleSheet("background: transparent; font-size: 18px; font-weight: 700;")
         self.browse_layout.addWidget(title)
         self._render_categories_section("pastas", data.get("categories", []))

@@ -118,7 +118,6 @@ class FlowContainer(QWidget):
 
     def __init__(self, h_spacing: int = 7, v_spacing: int = 6, parent=None):
         super().__init__(parent)
-        self.setStyleSheet("background: transparent;")
         self.flow = FlowLayout(self, margin=0, h_spacing=h_spacing, v_spacing=v_spacing)
         sp = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         sp.setHeightForWidth(True)
@@ -161,7 +160,7 @@ class RoundedImageWidget(QWidget):
         placeholder: str = "",
         radius: int = 10,
         top_only: bool = False,
-        bg_color: str = "#0b0e14",
+        bg_color: str = "#131416",
         parent=None,
     ):
         super().__init__(parent)
@@ -172,7 +171,7 @@ class RoundedImageWidget(QWidget):
         self._radius = radius
         self._top_only = top_only
         self._bg_color = QColor(bg_color)
-        self._badges: dict[str, tuple[str, QColor, QColor]] = {}
+        self._badges: dict[str, tuple[str, QColor | None, QColor | None]] = {}
 
     def set_pixmap_bytes(self, data: bytes) -> bool:
         pix = QPixmap()
@@ -201,7 +200,7 @@ class RoundedImageWidget(QWidget):
         if not text:
             self._badges.pop(corner, None)
         else:
-            self._badges[corner] = (text, QColor(bg), QColor(fg))
+            self._badges[corner] = (text, QColor(bg) if bg else None, QColor(fg) if fg else None)
         self.update()
 
     def _clip_path(self, rect: QRectF) -> QPainterPath:
@@ -257,8 +256,27 @@ class RoundedImageWidget(QWidget):
                 grad.setColorAt(0.0, QColor(0, 0, 0, 0))
                 grad.setColorAt(1.0, QColor(8, 10, 14, 175))
                 painter.fillRect(rect, grad)
+        elif self._placeholder == "folder":
+            painter.save()
+            painter.translate(rect.center())
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self.palette().highlight())
+            painter.drawRoundedRect(QRectF(-39, -29, 33, 18), 5, 5)
+            painter.drawRoundedRect(QRectF(-39, -22, 78, 51), 6, 6)
+            painter.setBrush(QColor("#eceae4"))
+            painter.drawRoundedRect(QRectF(-34, -18, 68, 30), 3, 3)
+            face = QLinearGradient(0, -13, 0, 30)
+            face.setColorAt(0, QColor("#56575a"))
+            face.setColorAt(1, QColor("#303135"))
+            painter.setBrush(face)
+            painter.setPen(QColor("#737477"))
+            painter.drawRoundedRect(QRectF(-39, -13, 78, 43), 5, 5)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self.palette().highlight())
+            painter.drawRoundedRect(QRectF(-30, -4, 21, 4), 2, 2)
+            painter.restore()
         elif self._placeholder:
-            painter.setPen(QColor("#7e8798"))
+            painter.setPen(QColor("#b3b3b6"))
             f = QFont(self.font())
             f.setPointSize(10)
             f.setWeight(QFont.Weight.Medium)
@@ -287,20 +305,34 @@ class RoundedImageWidget(QWidget):
                 brect = QRectF(bx, by, tw, th)
                 bpath = QPainterPath()
                 bpath.addRoundedRect(brect, 5.0, 5.0)
-                painter.fillPath(bpath, bg)
-                painter.setPen(fg)
+                painter.fillPath(bpath, bg or self.palette().highlight())
+                painter.setPen(fg or self.palette().highlight().color())
                 painter.drawText(brect, Qt.AlignmentFlag.AlignCenter, text)
 
         painter.end()
 
 
-class PosterCard(QFrame):
+class KeyboardCard(QFrame):
+    clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.clicked.emit()
+            return
+        super().keyPressEvent(event)
+
+
+class PosterCard(KeyboardCard):
     """Card vertical (proporção pôster 2:3) usado para pastas que têm imagem `grid`."""
 
-    clicked = Signal()
 
     def __init__(self, item: dict, parent=None):
         super().__init__(parent)
+        self.setAccessibleName(item.get("display_name") or item.get("name", ""))
         self.setObjectName("posterCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedSize(176, 322)
@@ -314,7 +346,7 @@ class PosterCard(QFrame):
         meta = item.get("meta") or {}
         mtype = MEDIA_TYPE_LABELS.get(meta.get("media_type") or "", "")
         if mtype:
-            self.cover.set_badge("tl", mtype.upper(), bg="#d9e0b33a", fg="#171205")
+            self.cover.set_badge("tl", mtype.upper(), bg="", fg="#111315")
 
         total = int(item.get("total") or 0)
         watched = int(item.get("watched_count") or 0)
@@ -322,13 +354,13 @@ class PosterCard(QFrame):
             if watched >= total:
                 self.cover.set_badge("br", f"✓ {total}", bg="#d922863a", fg="#ffffff")
             elif watched > 0:
-                self.cover.set_badge("br", f"{watched}/{total}", bg="#d9111620", fg="#f2ca5b")
+                self.cover.set_badge("br", f"{watched}/{total}", bg="#d9111620", fg="")
             else:
                 self.cover.set_badge("br", f"{total} víd.", bg="#cc0d1117", fg="#eef1f7")
 
         rating = meta.get("rating")
         if rating is not None:
-            self.cover.set_badge("tr", f"★ {rating:.1f}".replace(".", ","), bg="#d9111620", fg="#f2ca5b")
+            self.cover.set_badge("tr", f"★ {rating:.1f}".replace(".", ","), bg="#d9111620", fg="")
 
         layout.addWidget(self.cover)
 
@@ -373,10 +405,9 @@ class PosterCard(QFrame):
         super().mousePressEvent(event)
 
 
-class MediaCard(QFrame):
+class MediaCard(KeyboardCard):
     """Card horizontal 16:9 aprimorado para pastas sem `grid` e vídeos no modo Grade."""
 
-    clicked = Signal()
     toggle_watched_requested = Signal(str, bool)
 
     def __init__(
@@ -394,6 +425,7 @@ class MediaCard(QFrame):
         super().__init__(parent)
         self._video_id = video_id
         self._watched = watched
+        self.setAccessibleName(title)
         self.setObjectName("mediaCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedSize(236, 204)
@@ -402,7 +434,7 @@ class MediaCard(QFrame):
         layout.setContentsMargins(1, 1, 1, 10)
         layout.setSpacing(6)
 
-        self.thumb = RoundedImageWidget("📁 pasta" if is_folder else "▶ vídeo", radius=10, top_only=True)
+        self.thumb = RoundedImageWidget("folder" if is_folder else "▶ vídeo", radius=10, top_only=True)
         self.thumb.setFixedSize(234, 130)
         if resolution_tag:
             self.thumb.set_badge("tl", resolution_tag, bg="#cc10151f", fg="#eaedf3")
@@ -461,10 +493,9 @@ class MediaCard(QFrame):
         menu.exec(event.globalPos())
 
 
-class EpisodeRow(QFrame):
+class EpisodeRow(KeyboardCard):
     """Linha de episódio/aula no modo Lista abaixo do Hero Card."""
 
-    clicked = Signal()
     toggle_watched_requested = Signal(str, bool)
 
     def __init__(self, index: int, item: dict, parent=None):
@@ -472,6 +503,7 @@ class EpisodeRow(QFrame):
         self._video_id = item["id"]
         self._watched = bool(item.get("watched") or (item.get("progress") or 0.0) >= 0.90)
         self._item = dict(item)
+        self.setAccessibleName(item["title"])
         self.setObjectName("episodeRow")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumHeight(82)
@@ -483,7 +515,7 @@ class EpisodeRow(QFrame):
         lbl_num = QLabel(f"{index:02d}")
         lbl_num.setFixedWidth(28)
         lbl_num.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl_num.setStyleSheet("background: transparent; color: #7f899c; font-size: 13px; font-weight: 700;")
+        lbl_num.setStyleSheet("background: transparent; color: #b3b3b6; font-size: 13px; font-weight: 700;")
         row.addWidget(lbl_num)
 
         self.thumb = RoundedImageWidget("▶", radius=8, top_only=False)
@@ -502,13 +534,13 @@ class EpisodeRow(QFrame):
         self.lbl_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.lbl_title.setStyleSheet(
             "background: transparent; font-size: 13.5px; font-weight: 600;"
-            + (" color: #9aa4b6;" if self._watched else "")
+            + (" color: #b3b3b6;" if self._watched else "")
         )
         info_col.addWidget(self.lbl_title)
 
         self.lbl_meta = QLabel(self._build_meta_text(item))
         self.lbl_meta.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.lbl_meta.setStyleSheet("background: transparent; font-size: 11.5px; color: #8b95a7;")
+        self.lbl_meta.setStyleSheet("background: transparent; font-size: 12px; color: #b3b3b6;")
         info_col.addWidget(self.lbl_meta)
 
         prog = float(item.get("progress") or 0.0)
@@ -572,8 +604,8 @@ class EpisodeRow(QFrame):
             self.btn_watched.setToolTip("Marcar como assistido")
             self.btn_watched.setStyleSheet(
                 "QPushButton { background: transparent; border: 1px solid #2e3748;"
-                " border-radius: 17px; color: #7e889b; font-size: 14px; font-weight: 600; padding: 0; }"
-                "QPushButton:hover { border-color: #e0b33a; color: #f2ca5b; background: rgba(224, 179, 58, 22); }"
+                " border-radius: 17px; color: #b3b3b6; font-size: 14px; font-weight: 600; padding: 0; }"
+                "QPushButton:hover { border-color: palette(highlight); color: palette(highlight); background: rgba(255,255,255,22); }"
             )
 
     def _on_toggle_watched(self) -> None:
@@ -608,13 +640,13 @@ class EpisodeRow(QFrame):
         menu.exec(event.globalPos())
 
 
-class QueueCard(QFrame):
+class QueueCard(KeyboardCard):
     """Card da fila lateral no Player com thumbnail + título legível + progresso."""
 
-    clicked = Signal()
 
     def __init__(self, item: dict, active: bool = False, parent=None):
         super().__init__(parent)
+        self.setAccessibleName(item["title"])
         self.setObjectName("queueCardActive" if active else "queueCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(f"<span>{escape(item['title'])}</span>")
@@ -644,7 +676,7 @@ class QueueCard(QFrame):
         lbl_title.setWordWrap(True)
         lbl_title.setMaximumHeight(34)
         lbl_title.setStyleSheet(
-            "background: transparent; font-size: 11.5px; font-weight: "
+            "background: transparent; font-size: 12px; font-weight: "
             + ("700;" if active else "600;")
         )
         col.addWidget(lbl_title)
@@ -652,16 +684,16 @@ class QueueCard(QFrame):
         watched = bool(item.get("watched") or (item.get("progress") or 0.0) >= 0.90)
         if active:
             sub_txt = "▶ Tocando agora"
-            sub_color = "#f2ca5b"
+            sub_color = "palette(highlight)"
         elif watched:
             sub_txt = "✓ Assistido"
             sub_color = "#3ecf8e"
         else:
             sub_txt = item.get("resolution_tag") or item.get("ext") or "Na fila"
-            sub_color = "#8b95a7"
+            sub_color = "#b3b3b6"
 
         lbl_sub = QLabel(sub_txt)
-        lbl_sub.setStyleSheet(f"background: transparent; font-size: 10.5px; font-weight: 600; color: {sub_color};")
+        lbl_sub.setStyleSheet(f"background: transparent; font-size: 12px; font-weight: 600; color: {sub_color};")
         col.addWidget(lbl_sub)
         col.addStretch(1)
 
@@ -692,7 +724,6 @@ class ResponsiveGrid(QWidget):
 
     def __init__(self, card_width: int, spacing: int = 14, parent=None):
         super().__init__(parent)
-        self.setStyleSheet("background: transparent;")
         self._card_width = card_width
         self._spacing = spacing
         self._cards: list[QWidget] = []

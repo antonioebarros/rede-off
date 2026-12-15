@@ -13,10 +13,10 @@ if [[ ! -x "$dados/venv/bin/python" ]]; then
 fi
 "$dados/venv/bin/python" -m pip install --disable-pip-version-check -r "$origem/requirements.txt"
 "$dados/venv/bin/python" -c 'import PySide6.QtWidgets; import pypdfium2'
-for arquivo in app.py api_client.py main_window.py epub.py readers.py; do
+for arquivo in app.py api_client.py main_window.py epub.py readers.py book_theme.py; do
     install -m 644 "$origem/$arquivo" "$dados/app/$arquivo"
 done
-install -m 644 "$origem/../../desktop/calma-grafite.qss" "$dados/app/calma-grafite.qss"
+install -m 644 "$origem/../../desktop/fosforo.py" "$dados/app/fosforo.py"
 install -m 644 "$origem/../icone.png" "$dados/app/icone.png"
 
 {

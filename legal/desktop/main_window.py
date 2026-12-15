@@ -4,9 +4,9 @@ from pathlib import Path
 import unicodedata
 
 from PySide6.QtCore import QBuffer, QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QImageReader, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QPalette, QIcon, QImageReader, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QListWidget,
+    QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QListWidget,
     QListWidgetItem, QStackedWidget, QTabBar,
     QVBoxLayout, QWidget,
 )
@@ -14,6 +14,7 @@ from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
 from api_client import Client
+import book_theme as theme
 from readers import EpubReader, PdfReader, button
 
 
@@ -46,39 +47,17 @@ def cover_icon(raw):
     return QIcon(QPixmap.fromImage(result)) if not result.isNull() else None
 
 
-def placeholder(kind):
-    pixmap = QPixmap(99, 126)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(QColor("#4b555c"))
-    painter.setBrush(QColor("#2c343a"))
-    if kind == "folder":
-        painter.drawRoundedRect(12, 34, 32, 12, 3, 3)
-        painter.drawRoundedRect(12, 43, 75, 44, 5, 5)
-        painter.setPen(QColor("#a6b7c4"))
-        painter.drawLine(19, 50, 80, 50)
-    else:
-        painter.drawRoundedRect(7, 4, 85, 117, 6, 6)
-        painter.setPen(QColor("#83959f"))
-        painter.drawLine(16, 15, 16, 110)
-        painter.setPen(QColor("#c0cbd3" if kind == "epub" else "#dcc298"))
-        style = QFont()
-        style.setPixelSize(13)
-        style.setBold(True)
-        painter.setFont(style)
-        painter.drawText(23, 9, 60, 106, Qt.AlignmentFlag.AlignCenter, kind.upper())
-    painter.end()
-    return QIcon(pixmap)
-
-
 class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
+        self.setObjectName("legal")
         self.setWindowTitle("Lêgal")
         self.resize(990, 690)
         self.setMinimumSize(680, 450)
         self.settings = QSettings()
+        self.color, self.light = theme.load_appearance(self.settings)
+        self.accent = theme.COLORS[self.color]
+        self._apply_theme()
         self.client = Client(self)
         self.unlocked = False
         self.configured = False
@@ -96,7 +75,6 @@ class MainWindow(QWidget):
         self.loading_item = None
         self.current_read_reply = None
         self.reading = {}
-        self.placeholders = {kind: placeholder(kind) for kind in ("folder", "epub", "pdf")}
         self.progress_queue = {}
         self.progress_inflight = set()
         self.close_pending = False
@@ -107,6 +85,7 @@ class MainWindow(QWidget):
         self.save_timer = self.timer(650, self.save_position, single=True)
         self.vault_timer = self.timer(30_000, self.check_vault)
         self._build()
+        self.setFocus()
         root = self.settings.value("local_root", "")
         if root:
             self.local_root = self.local_folder = Path(root)
@@ -120,15 +99,40 @@ class MainWindow(QWidget):
         timer.timeout.connect(slot)
         return timer
 
+    def _apply_theme(self):
+        app = QApplication.instance()
+        palette = app.palette()
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(self.accent))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#111315"))
+        app.setPalette(palette)
+        app.setStyleSheet(theme.stylesheet(self.accent, theme.QSS))
+
+    def appearance(self):
+        dialog = theme.Appearance(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def set_appearance(self, color, light):
+        if (color, light) == (self.color, self.light):
+            return
+        changed = color != self.color
+        self.color, self.light = color, light
+        self.accent = theme.COLORS[color]
+        if changed:
+            self._apply_theme()
+            self.items.viewport().update()
+        self.bar.update()
+        theme.save_appearance(self.settings, color, light)
+
     def _build(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 13, 16, 12)
-        root.setSpacing(11)
-        bar = QFrame()
-        bar.setObjectName("topbar")
-        top = QHBoxLayout(bar)
-        top.setContentsMargins(12, 8, 8, 8)
-        logo = plain("lêgal_")
+        root.setContentsMargins(16, 16, 16, 12)
+        root.setSpacing(16)
+        self.bar = theme.GlassPanel()
+        top = QHBoxLayout(self.bar)
+        top.setContentsMargins(16, 12, 16, 12)
+        top.setSpacing(12)
+        logo = plain("Lêgal")
         logo.setObjectName("wordmark")
         top.addWidget(logo)
         self.tabs = QTabBar()
@@ -137,11 +141,16 @@ class MainWindow(QWidget):
         self.tabs.addTab("Biblioteca")
         self.tabs.addTab("Locais")
         self.tabs.currentChanged.connect(self.change_tab)
-        top.addWidget(self.tabs, 1)
+        top.addWidget(self.tabs)
+        top.addStretch(1)
         self.vault_button = button("Cofre", self.toggle_vault)
         top.addWidget(self.vault_button)
         top.addWidget(button("Servidor", self.configure_server))
-        root.addWidget(bar)
+        self.theme_button = button("◐  Aparência", self.appearance)
+        self.theme_button.setAccessibleName("Aparência")
+        self.theme_button.setToolTip("Aparência")
+        top.addWidget(self.theme_button)
+        root.addWidget(self.bar)
 
         self.stack = QStackedWidget()
         self.library = QWidget()
@@ -149,7 +158,8 @@ class MainWindow(QWidget):
         root.addWidget(self.stack, 1)
 
         col = QVBoxLayout(self.library)
-        col.setContentsMargins(0, 2, 0, 0)
+        col.setContentsMargins(4, 0, 4, 0)
+        col.setSpacing(12)
         actions = QHBoxLayout()
         self.up = button("Voltar pasta", self.go_up)
         actions.addWidget(self.up)
@@ -158,17 +168,19 @@ class MainWindow(QWidget):
         actions.addWidget(self.recent)
         self.folder_button = button("Escolher pasta…", self.choose_folder)
         actions.addWidget(self.folder_button)
-        actions.addWidget(button("Abrir arquivo…", self.choose_file))
-        actions.addStretch()
+        open_book = button("Abrir arquivo", self.choose_file)
+        open_book.setObjectName("btnGold")
+        actions.addWidget(open_book)
+        actions.setSpacing(8)
         self.query = QLineEdit()
+        self.query.setAccessibleName("Buscar livros")
         self.query.setPlaceholderText("Buscar livros…")
         self.query.setClearButtonEnabled(True)
         self.query.textChanged.connect(lambda: self.search_timer.start())
         actions.addWidget(self.query, 1)
         actions.addWidget(button("Atualizar", self.refresh))
         col.addLayout(actions)
-        self.heading = plain()
-        self.heading.setObjectName("sectionHeading")
+        self.heading = theme.Heading("sectionHeading")
         col.addWidget(self.heading)
         self.items = QListWidget()
         self.items.setViewMode(QListView.ViewMode.IconMode)
@@ -176,8 +188,18 @@ class MainWindow(QWidget):
         self.items.setMovement(QListView.Movement.Static)
         self.items.setWordWrap(True)
         self.items.setUniformItemSizes(True)
-        self.items.setGridSize(QSize(150, 188))
-        self.items.setIconSize(QSize(99, 126))
+        self.items.setObjectName("shelf")
+        self.empty = plain()
+        self.empty.setObjectName("empty")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setWordWrap(True)
+        self.empty.hide()
+        col.addWidget(self.empty, 1)
+        self.items.setAccessibleName("Estante")
+        self.items.setMouseTracking(True)
+        self.items.setItemDelegate(theme.ShelfDelegate(self.items))
+        self.items.setGridSize(QSize(174, 252))
+        self.items.setIconSize(QSize(118, 148))
         self.items.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
         self.items.itemActivated.connect(self.activate)
         self.items.verticalScrollBar().valueChanged.connect(lambda: self.cover_timer.start())
@@ -189,9 +211,7 @@ class MainWindow(QWidget):
         self.reading_layout.setContentsMargins(0, 0, 0, 0)
         reading_bar = QHBoxLayout()
         reading_bar.addWidget(button("Voltar à biblioteca", self.back_to_library))
-        self.title = plain()
-        self.title.setObjectName("sectionHeading")
-        self.title.setWordWrap(True)
+        self.title = theme.Heading("bookTitle")
         reading_bar.addWidget(self.title, 1)
         self.reading_layout.addLayout(reading_bar)
         self.status = plain()
@@ -200,6 +220,13 @@ class MainWindow(QWidget):
         root.addWidget(self.status)
         open_file = QShortcut(QKeySequence.StandardKey.Open, self)
         open_file.activated.connect(self.choose_file)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.theme_button.setText("◐" if self.width() < 820 else "◐  Aparência")
+        self.up.setText("←" if self.width() < 820 else "←  Voltar")
+        self.up.setAccessibleName("Voltar à pasta anterior")
+        self.up.setToolTip("Voltar à pasta anterior")
 
     def local(self):
         return self.tabs.currentIndex() == 1
@@ -361,9 +388,15 @@ class MainWindow(QWidget):
             reply.abort()
         self.cover_requests.clear()
 
+    def show_empty(self, message):
+        self.empty.setText(message)
+        self.empty.setVisible(bool(message))
+        self.items.setVisible(not message)
+
     def refresh(self):
         if self.closed or self.stack.currentWidget() is not self.library:
             return
+        self.show_empty("")
         self.search_timer.stop()
         self.view_serial += 1
         serial = self.view_serial
@@ -391,7 +424,8 @@ class MainWindow(QWidget):
             if self.closed or self.view_serial != serial:
                 return
             if error:
-                self.status.setText(error + " A aba Locais está disponível.")
+                self.show_empty("Biblioteca indisponível. Use Locais para ler livros deste computador.")
+                self.status.setText(error)
                 return
             for folder in data.get("folders", []):
                 self.add_item(dict(folder, type="folder", title=folder["name"], remote=True))
@@ -406,7 +440,8 @@ class MainWindow(QWidget):
         folder = self.local_folder
         self.heading.setText(str(folder) if folder else "Livros no computador")
         if folder is None:
-            self.status.setText("Escolha uma pasta de livros ou abra um arquivo.")
+            self.status.clear()
+            self.show_empty("Escolha uma pasta de livros ou abra um arquivo EPUB ou PDF.")
             return
         try:
             if any((p / ".privado").exists() for p in (folder, *folder.parents)):
@@ -431,13 +466,14 @@ class MainWindow(QWidget):
 
     def add_item(self, item):
         folder = item["type"] == "folder"
-        icon = self.placeholders.get(item["type"], self.placeholders["epub"])
-        sub = f"{item['count']} livro(s)" if folder and "count" in item else ("Pasta" if folder else item["type"].upper())
+        sub = "Pasta" if folder else item["type"].upper()
+        if folder and "count" in item:
+            sub = "1 livro" if item["count"] == 1 else f"{item['count']} livros"
         if item.get("percent") is not None:
             sub += f" · {round(item['percent'] * 100)}%"
         if item.get("private"):
             sub += " · Cofre"
-        cell = QListWidgetItem(icon, f"{item['title']}\n{sub}")
+        cell = QListWidgetItem(f"{item['title']}\n{sub}")
         cell.setToolTip(item["title"])
         cell.setData(META, item)
         self.items.addItem(cell)
@@ -571,6 +607,7 @@ class MainWindow(QWidget):
             self.current_read_reply = None
         self.loading_item = None
         if self.reader is not None:
+            self.reader.hide()
             self.reader.dispose()
             self.reading_layout.removeWidget(self.reader)
             self.reader.deleteLater()
@@ -591,4 +628,8 @@ class MainWindow(QWidget):
             return
         self.closed = True
         self.back_to_library(save=False, refresh=False)
+        # Conclui o descarte nativo antes que o interpretador encerre o PDFium.
+        pool = getattr(QApplication.instance(), "legal_pdf_pool", None)
+        if pool is not None:
+            pool.waitForDone()
         event.accept()

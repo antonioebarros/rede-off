@@ -13,19 +13,20 @@ from ..console import JanelaConfigurar
 class CartaoServico(QFrame):
     def __init__(self, cliente, tela, sid):
         super().__init__()
-        self.setObjectName("cartao")
+        self.setObjectName("servico")
         self.cliente, self.tela, self.sid = cliente, tela, sid
         self._url = ""
         self._nome = sid
 
         self.luz = QLabel("●")
-        self.luz.setFixedWidth(22)
-        self.luz.setStyleSheet("font-size: 20px;")
+        self.luz.setFixedWidth(16)
+        self.luz.setStyleSheet("font-size: 14px;")
 
         self.nome = QLabel()
         self.nome.setTextFormat(Qt.TextFormat.PlainText)
         self.nome.setFont(tema.fonte_mono(15, True))
         self.desc = QLabel()
+        self.desc.setWordWrap(True)
         self.desc.setTextFormat(Qt.TextFormat.PlainText)
         self.desc.setStyleSheet(f"color: {tema.MUDO};")
         self.estado = QLabel()
@@ -46,13 +47,14 @@ class CartaoServico(QFrame):
         self.btn_mais = QPushButton("⋯")
         self.btn_mais.setObjectName("mais")
         self.btn_mais.setToolTip("Mais ações deste serviço")
+        self.btn_mais.setAccessibleName("Mais ações")
         self.btn_abrir = QPushButton("Abrir")
         self.btn_abrir.clicked.connect(self._abrir)
         self.btn_ligar = QPushButton("Ligar")
         self.btn_ligar.clicked.connect(self._alternar)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(12)
         lay.addWidget(self.luz, 0, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(texto, 1)
@@ -68,11 +70,14 @@ class CartaoServico(QFrame):
         self.nome.setText(servico["nome"])
         self.desc.setText(servico.get("descricao", ""))
         self._chave, texto = textos.estado_servico(servico.get("estado"))
-        self.luz.setStyleSheet(f"font-size: 20px; color: {tema.COR_ESTADO[self._chave]};")
+        self.luz.setStyleSheet(f"font-size: 14px; color: {tema.COR_ESTADO[self._chave]};")
         self.estado.setText(texto)
         ligado = self._chave == "ligado"
         self.btn_ligar.setText("Desligar" if ligado else "Ligar")
         self.btn_ligar.setEnabled(not ocupado)
+        for botao in (self.btn_ligar, self.btn_abrir, self.btn_conf, self.btn_mais):
+            acao = "Mais ações" if botao is self.btn_mais else botao.text()
+            botao.setAccessibleName(f"{acao} — {self._nome}")
         acoes = servico.get("acoes")
         if acoes is None:       # lab antigo: só sabia do setup
             acoes = ([{"id": "configurar", "titulo": "Configurar", "interativo": True, "_antigo": True}]
@@ -150,8 +155,8 @@ class TelaInicio(QWidget):
         self._aviso_e_de_status = False
 
         raiz = QVBoxLayout(self)
-        raiz.setContentsMargins(28, 20, 28, 20)
-        raiz.setSpacing(14)
+        raiz.setContentsMargins(24, 12, 12, 12)
+        raiz.setSpacing(16)
 
         controle = QFrame()
         controle.setObjectName("painelCentral")
@@ -180,10 +185,16 @@ class TelaInicio(QWidget):
         self.gateway.hide()
         acoes.addWidget(self.btn_tudo)
         acoes.addWidget(self.btn_desligar)
-        acoes.addSpacing(8)
-        acoes.addWidget(self.resumo, 1)
+        acoes.addStretch(1)
         acoes.addWidget(self.gateway)
         painel.addLayout(acoes)
+        self.medidor = QHBoxLayout()
+        self.medidor.setSpacing(4)
+        linha = QHBoxLayout()
+        linha.setSpacing(16)
+        linha.addWidget(self.resumo)
+        linha.addLayout(self.medidor, 1)
+        painel.addLayout(linha)
         raiz.addWidget(controle)
 
         # --- aviso de erro (escondido) ---
@@ -205,7 +216,7 @@ class TelaInicio(QWidget):
         self.lista_widget = QWidget()
         self.lista = QVBoxLayout(self.lista_widget)
         self.lista.setContentsMargins(0, 0, 0, 0)
-        self.lista.setSpacing(10)
+        self.lista.setSpacing(0)
         self.lista.addStretch(1)
         self.vazio = QLabel()
         self.vazio.setWordWrap(True)
@@ -223,6 +234,7 @@ class TelaInicio(QWidget):
         cel = QHBoxLayout(self.caixa_celular)
         cel.setContentsMargins(16, 10, 16, 10)
         self.celular_txt = QLabel()
+        self.celular_txt.setWordWrap(True)
         self.btn_copiar = QPushButton("Copiar")
         self.btn_copiar.clicked.connect(self._copiar)
         cel.addWidget(self.celular_txt, 1)
@@ -358,7 +370,12 @@ class TelaInicio(QWidget):
             self.lista.removeWidget(c)
             c.deleteLater()
         self.cartoes = {}
+        while self.medidor.count():
+            self.medidor.takeAt(0).widget().deleteLater()
         for i, s in enumerate(servicos):
+            segmento = QFrame()
+            segmento.setFixedHeight(6)
+            self.medidor.addWidget(segmento, 1)
             c = CartaoServico(self.cliente, self, s["id"])
             self.cartoes[s["id"]] = c
             self.lista.insertWidget(i + 1, c)     # 0 é a mensagem "vazio"
@@ -367,10 +384,17 @@ class TelaInicio(QWidget):
     def _redesenhar(self):
         sv = self._servicos()
         gw = self._gateway_ligado()
-        for s in sv:
+        for i, s in enumerate(sv):
             c = self.cartoes.get(s["id"])
             if c:
                 c.atualizar(s, gw, self.ocupado)
+                segmento = self.medidor.itemAt(i).widget()
+                segmento.setToolTip(f"{c.nome.text()} — {c.estado.text()}")
+                ativo = c._chave == "ligado"
+                if segmento.property("ativo") != ativo:
+                    segmento.setProperty("ativo", ativo)
+                    cor = "palette(highlight)" if ativo else "#66676a"
+                    segmento.setStyleSheet(f"background:{cor}; border-radius:3px;")
 
         self.vazio.setVisible(self.dados is not None and not sv)
         self.vazio.setText(textos.SEM_SERVICOS)

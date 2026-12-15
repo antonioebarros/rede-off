@@ -51,6 +51,13 @@ class WaveformBars(QWidget):
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
 
+    def set_accent(self, accent: str) -> None:
+        self._display = SegmentedDisplay(
+            background="#101113", border="#414246", unlit="#292a2e",
+            low=accent, middle=accent, high="#f5f3ed", rim="#515256",
+        )
+        self.update()
+
     def set_theme(self, theme: str) -> None:
         self._display = SEGMENTED_DISPLAYS.get(theme)
         self.update()
