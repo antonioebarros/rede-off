@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "desktop"))
-from fosforo import KEY, Appearance, COLORS, GlassPanel, load_appearance, save_appearance, stylesheet
+from fosforo import KEY, Appearance, COLORS, FloatingFrame, GlassPanel, load_appearance, save_appearance, stylesheet
 
 
 def player_glow(accent, light):

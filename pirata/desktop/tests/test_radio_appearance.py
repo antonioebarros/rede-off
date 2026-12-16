@@ -106,3 +106,63 @@ class RadioAppearanceTests(unittest.TestCase):
         self.assertEqual(heading.height(), height)
         self.assertTrue(heading.text().endswith("…"))
         self.assertEqual(heading.toolTip(), "sepultura — " + album["name"].strip())
+
+    def test_transport_and_volume(self):
+        w = self.window()
+        for compact in (False, True):
+            if compact:
+                w.btn_toggle_list.click()
+            self.app.processEvents()
+            self.assertLess(w.vol_slider.width(), w.seek_slider.width() * .8)
+            w._on_pos(131, 181)
+            w.vol_slider.setValue(50)
+            self.assertEqual(w.volume_percent.text(), "50%")
+            self.assertEqual(w.lbl_pos.text(), "2:11")
+            center = w.btn_play.geometry().center()
+            for mode in (1, 2, 0):
+                w.btn_repeat.click()
+                self.app.processEvents()
+                self.assertEqual(w._repeat, mode)
+                self.assertEqual(w.btn_play.geometry().center(), center)
+
+    def test_mouse_does_not_leave_keyboard_focus(self):
+        w = self.window()
+        QTest.mouseClick(w.btn_toggle_list, Qt.MouseButton.LeftButton)
+        self.app.processEvents()
+        self.assertFalse(w.btn_toggle_list.hasFocus())
+        self.assertFalse(w.btn_toggle_list.isChecked())
+        QTest.keyClick(w, Qt.Key.Key_Tab)
+        self.assertTrue(w.btn_toggle_list.hasFocus())
+        QTest.keyClick(w.btn_toggle_list, Qt.Key.Key_Space)
+        self.assertTrue(w.side_card.isVisible())
+        QTest.mouseClick(w.btn_shuffle, Qt.MouseButton.LeftButton)
+        self.assertFalse(w.btn_toggle_list.hasFocus())
+        self.assertFalse(w.btn_shuffle.hasFocus())
+        self.assertTrue(w.btn_shuffle.isChecked())
+
+    def test_floating_window(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QPushButton
+        w = self.window()
+        self.assertTrue(w.windowFlags() & Qt.WindowType.FramelessWindowHint)
+        self.assertTrue(w.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
+        frame = w.centralWidget()
+        for compact in (False, True):
+            if compact:
+                w.btn_toggle_list.click()
+            self.app.processEvents()
+            image = w.grab().toImage()
+            self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+            self.assertEqual(image.pixelColor(image.width()-1, image.height()-1).alpha(), 0)
+            self.assertEqual(frame.edges(QPoint(3, 3)), Qt.Edge.LeftEdge | Qt.Edge.TopEdge)
+        with patch.object(w, "windowHandle") as handle:
+            QTest.mouseClick(w.status, Qt.MouseButton.LeftButton)
+            handle.return_value.startSystemMove.assert_called_once()
+            QTest.mouseClick(frame, Qt.MouseButton.LeftButton, pos=QPoint(3, 100))
+            handle.return_value.startSystemResize.assert_called_once_with(Qt.Edge.LeftEdge)
+        buttons = {b.accessibleName(): b for b in w.findChildren(QPushButton, "windowButton")}
+        buttons["Minimizar"].click()
+        self.assertTrue(w.isMinimized())
+        w.showNormal()
+        buttons["Fechar"].click()
+        self.assertFalse(w.isVisible())

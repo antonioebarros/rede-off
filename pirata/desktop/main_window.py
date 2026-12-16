@@ -34,8 +34,8 @@ from audio_visualizer import WaveformBars
 ICON_PATH = Path(__file__).resolve().parent.parent / "app" / "static" / "icons" / "icon-512.png"
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "desktop"))
-from fosforo import Appearance, COLORS, GlassPanel, load_appearance, save_appearance, stylesheet
-from radio_theme import RADIO_QSS, ListHeading, RecordCover
+from fosforo import FloatingFrame, Appearance, COLORS, GlassPanel, load_appearance, save_appearance, stylesheet
+from radio_theme import RADIO_QSS, ListHeading, RecordCover, control_icon
 
 
 def _fmt_time(sec: float) -> str:
@@ -65,6 +65,9 @@ class _CoverTask(QRunnable):
 class MainWindow(QMainWindow):
     def __init__(self, client: PirataClient, *, load_library: bool = True):
         super().__init__()
+        self.setObjectName("radioWindow")
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.client = client
         self._settings = QSettings("rede-off", "radio-pirata")
         self.color, self.light = load_appearance(self._settings)
@@ -103,10 +106,10 @@ class MainWindow(QMainWindow):
         self._lib_album: dict | None = None
         self._pl_current: dict | None = None
 
-        central = QWidget()
+        central = FloatingFrame()
         self.setCentralWidget(central)
         self._panel_layout = QHBoxLayout(central)
-        self._panel_layout.setContentsMargins(12, 12, 12, 12)
+        self._panel_layout.setContentsMargins(*([central.margin] * 4))
         self._panel_layout.setSpacing(0)
         self._compact_geometry: QRect | None = None
 
@@ -147,7 +150,6 @@ class MainWindow(QMainWindow):
         top_row.addWidget(self.btn_theme)
         top_row.addWidget(self.btn_rescan)
         top_row.addWidget(self.btn_vault)
-        pl.addLayout(top_row)
 
         header = QHBoxLayout()
         brand = QLabel("Rádio Pirata")
@@ -157,7 +159,17 @@ class MainWindow(QMainWindow):
         self.status = QLabel("●  EM ESPERA")
         self.status.setObjectName("indicator")
         header.addWidget(self.status)
+        for symbol, name, action in (("minimize", "Minimizar", self.showMinimized),
+                                     ("close", "Fechar", self.close)):
+            control_button = QPushButton(control_icon(symbol), "")
+            control_button.setObjectName("windowButton")
+            control_button.setFixedSize(28, 28)
+            control_button.setAccessibleName(name)
+            control_button.setToolTip(name)
+            control_button.clicked.connect(action)
+            header.addWidget(control_button)
         pl.addLayout(header)
+        pl.addLayout(top_row)
         self.lbl_cover = RecordCover()
         self.player_card.glow_target = self.lbl_cover
         pl.addWidget(self.lbl_cover, stretch=1)
@@ -208,24 +220,33 @@ class MainWindow(QMainWindow):
         tr_lay.setContentsMargins(0, 0, 0, 0)
         tr_lay.setSpacing(8)
 
-        self.btn_shuffle = QPushButton("aleatório")
+        def control(symbol, name, text=""):
+            button = QPushButton(text)
+            button.setObjectName("transport")
+            button.setAccessibleName(name)
+            button.setToolTip(name)
+            button.setIcon(control_icon(symbol))
+            button.setIconSize(QSize(18, 18))
+            button.setFixedSize(72 if text else 36, 36)
+            return button
+
+        self.btn_shuffle = control("shuffle", "Ordem aleatória")
         self.btn_shuffle.setCheckable(True)
         self.btn_shuffle.clicked.connect(self._toggle_shuffle)
 
-        self.btn_prev = QPushButton("⏮")
-        self.btn_prev.setFixedWidth(36)
+        self.btn_prev = control("prev", "Faixa anterior")
         self.btn_prev.clicked.connect(self.play_prev)
 
-        self.btn_play = QPushButton("▶")
+        self.btn_play = QPushButton(control_icon("play", "#111315"), "")
+        self.btn_play.setIconSize(QSize(26, 26))
         self.btn_play.setObjectName("btnPlay")
-        self.btn_play.setFixedSize(64, 44)
+        self.btn_play.setFixedSize(48, 48)
         self.btn_play.clicked.connect(self._toggle_play)
 
-        self.btn_next = QPushButton("⏭")
-        self.btn_next.setFixedWidth(36)
+        self.btn_next = control("next", "Próxima faixa")
         self.btn_next.clicked.connect(self.play_next)
 
-        self.btn_repeat = QPushButton("repetir")
+        self.btn_repeat = control("repeat", "Repetição")
         self.btn_repeat.clicked.connect(self._cycle_repeat)
 
         tr_lay.addStretch(1)
@@ -239,11 +260,14 @@ class MainWindow(QMainWindow):
 
         sec_row = QHBoxLayout()
         sec_row.setSpacing(8)
-        btn_back10 = QPushButton("-10s")
+        btn_back10 = control("back", "Voltar 10 segundos", "10 s")
         btn_back10.clicked.connect(lambda: self.engine.seek(-10))
-        self.btn_speed = QPushButton("1x")
+        self.btn_speed = QPushButton("1.0×")
+        self.btn_speed.setObjectName("speed")
+        self.btn_speed.setToolTip("Velocidade de reprodução")
         self.btn_speed.clicked.connect(self._cycle_speed)
-        btn_fwd10 = QPushButton("+10s")
+        btn_fwd10 = control("forward", "Avançar 10 segundos", "10 s")
+        btn_fwd10.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         btn_fwd10.clicked.connect(lambda: self.engine.seek(10))
         sec_row.addStretch(1)
         sec_row.addWidget(btn_back10)
@@ -252,18 +276,40 @@ class MainWindow(QMainWindow):
         sec_row.addStretch(1)
         pl.addLayout(sec_row)
 
+        divider = QFrame()
+        divider.setObjectName("volumeDivider")
+        divider.setFixedHeight(1)
+        pl.addSpacing(4)
+        pl.addWidget(divider)
         vol_row = QHBoxLayout()
         vol_row.setSpacing(8)
-        self.btn_mute = QPushButton("som")
+        self.btn_mute = control("sound", "Silenciar (M)")
         self.btn_mute.clicked.connect(self._toggle_mute)
         self.vol_slider = QSlider(Qt.Orientation.Horizontal)
+        self.vol_slider.setObjectName("volume")
         self.vol_slider.setRange(0, 100)
         self.vol_slider.setValue(100)
         self.vol_slider.valueChanged.connect(self.engine.set_volume)
+        self.volume_percent = QLabel("100%")
+        self.volume_percent.setObjectName("volumePercent")
+        self.volume_percent.setFixedWidth(40)
+        self.vol_slider.valueChanged.connect(lambda value: self.volume_percent.setText(f"{value}%"))
+        vol_row.addStretch(1)
         vol_row.addWidget(self.btn_mute)
-        vol_row.addWidget(self.vol_slider, stretch=1)
+        vol_row.addWidget(self.vol_slider, stretch=4)
+        vol_row.addWidget(self.volume_percent)
+        vol_row.addStretch(1)
         pl.addLayout(vol_row)
 
+        self.notice = QLabel()
+        self.notice.setTextFormat(Qt.TextFormat.PlainText)
+        self.notice.setWordWrap(True)
+        self.notice.setStyleSheet("color:#ffc296; font-size:12px")
+        self.notice.hide()
+        pl.addWidget(self.notice)
+        self.notice_timer = QTimer(self)
+        self.notice_timer.setSingleShot(True)
+        self.notice_timer.timeout.connect(self.notice.hide)
         self._panel_layout.addWidget(self.player_card)
 
         self.sep_line = QFrame()
@@ -375,7 +421,9 @@ class MainWindow(QMainWindow):
             widget.setAccessibleName(name)
             widget.setToolTip(name)
         self._apply_theme()
+        central.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         central.setFocus()
+        self.setTabOrder(central, self.btn_toggle_list)
         self._setup_shortcuts()
         for view in (self.lib_list, self.pl_list, self.queue_list):
             for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -413,7 +461,7 @@ class MainWindow(QMainWindow):
     def open_local_files(self, files: list[str]) -> None:
         paths = [path for name in files if (path := Path(name).absolute()).is_file()]
         if not paths:
-            self.statusBar().showMessage("Nenhum arquivo local disponível para abrir.", 6000)
+            self._notice("Nenhum arquivo local disponível para abrir.", 6000)
             return
         self.tabs.setCurrentIndex(0)
         self._set_queue_and_play([
@@ -421,7 +469,7 @@ class MainWindow(QMainWindow):
             for path in paths
         ], 0)
         if len(paths) != len(files):
-            self.statusBar().showMessage("Alguns arquivos não puderam ser abertos.", 6000)
+            self._notice("Alguns arquivos não puderam ser abertos.", 6000)
 
     def _on_tab_changed(self, index: int) -> None:
         if index > 0 and not self._library_attempted:
@@ -429,7 +477,10 @@ class MainWindow(QMainWindow):
             self._bootstrap()
 
     def _shortcut_pause(self) -> None:
-        if not self.search_input.hasFocus():
+        focused = self.focusWidget()
+        if isinstance(focused, QPushButton):
+            focused.click()
+        elif not self.search_input.hasFocus():
             self._toggle_play()
 
     def _shortcut_seek(self, sec: float) -> None:
@@ -469,7 +520,7 @@ class MainWindow(QMainWindow):
             direction = QHBoxLayout.Direction.RightToLeft if open_left else QHBoxLayout.Direction.LeftToRight
             self._panel_layout.setDirection(direction)
             self.setMaximumWidth(16777215)
-            self.player_card.setFixedWidth(compact.width() - 24)
+            self.player_card.setFixedWidth(compact.width() - 2 * FloatingFrame.margin)
             self.side_card.show()
             self.sep_line.show()
             self.setMinimumWidth(min(780, width))
@@ -495,10 +546,15 @@ class MainWindow(QMainWindow):
         self._load_artists()
         self._load_playlists()
 
+    def _notice(self, text, duration):
+        self.notice.setText(text)
+        self.notice.show()
+        self.notice_timer.start(duration)
+
     def _show_offline(self, msg: str) -> None:
         self.lbl_lib_title.setText("⚠  Biblioteca offline")
         self.btn_start_service.show()
-        self.statusBar().showMessage(msg, 6000)
+        self._notice(msg, 6000)
 
     def _start_service(self) -> None:
         sh = Path(__file__).resolve().parent.parent / "radiox.sh"
@@ -807,7 +863,7 @@ class MainWindow(QMainWindow):
     def _on_playback_failed(self) -> None:
         self._ended = True
         self._on_paused(True)
-        self.statusBar().showMessage("Não foi possível reproduzir esta faixa.", 6000)
+        self._notice("Não foi possível reproduzir esta faixa.", 6000)
 
     def _appearance(self):
         dialog = Appearance(self)
@@ -835,32 +891,34 @@ class MainWindow(QMainWindow):
         self.wave.set_accent(self.accent)
         self.lbl_cover.update()
         self._update_repeat_style()
+        self._toggle_shuffle()
 
     def _toggle_shuffle(self) -> None:
         self._shuffle = self.btn_shuffle.isChecked()
+        self.btn_shuffle.setIcon(control_icon("shuffle", self.accent if self._shuffle else "#c4c4c6"))
 
     def _cycle_repeat(self) -> None:
         self._repeat = (self._repeat + 1) % 3
-        labels = ["repetir", "repetir ∞", "repetir 1"]
-        self.btn_repeat.setText(labels[self._repeat])
         self._update_repeat_style()
 
     def _update_repeat_style(self) -> None:
-        if self._repeat:
-            cor = self.accent
-            self.btn_repeat.setStyleSheet(f"border-color: {cor}; color: {cor};")
-        else:
-            self.btn_repeat.setStyleSheet("")
+        label = ("Repetição desligada", "Repetir fila", "Repetir faixa")[self._repeat]
+        self.btn_repeat.setAccessibleName(label)
+        self.btn_repeat.setToolTip(label)
+        symbol = "repeat_one" if self._repeat == 2 else "repeat"
+        self.btn_repeat.setIcon(control_icon(symbol, self.accent if self._repeat else "#c4c4c6"))
 
     def _cycle_speed(self) -> None:
         self._speed_idx = (self._speed_idx + 1) % len(self._speeds)
         sp = self._speeds[self._speed_idx]
         self.engine.set_speed(sp)
-        self.btn_speed.setText(f"{sp:g}x")
+        self.btn_speed.setText(f"{sp}×")
 
     def _toggle_mute(self) -> None:
         muted = self.engine.toggle_mute()
-        self.btn_mute.setText("mudo" if muted else "som")
+        self.btn_mute.setIcon(control_icon("mute" if muted else "sound"))
+        self.btn_mute.setToolTip("Ativar som (M)" if muted else "Silenciar (M)")
+        self.btn_mute.setAccessibleName(self.btn_mute.toolTip())
 
     def _on_pos(self, pos: float, dur: float) -> None:
         self._duration = dur
@@ -889,7 +947,7 @@ class MainWindow(QMainWindow):
         self.status.setText(f"●  {state}")
         self.btn_play.setAccessibleName("Reproduzir" if paused else "Pausar")
         self.btn_play.setToolTip(self.btn_play.accessibleName())
-        self.btn_play.setText("▶" if paused else "⏸")
+        self.btn_play.setIcon(control_icon("play" if paused else "pause", "#111315"))
         self.wave.set_playing(not paused and self._queue_idx >= 0)
 
     def closeEvent(self, event) -> None:

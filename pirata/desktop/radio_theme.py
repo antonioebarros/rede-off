@@ -1,19 +1,43 @@
 """Acabamento do player e das listas da Rádio Pirata."""
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QConicalGradient, QPainter, QPainterPath, QPen
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtGui import QIcon, QPixmap, QColor, QConicalGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
 RADIO_QSS = """
+QMainWindow#radioWindow {background:transparent}
+QFrame#playerCard QPushButton#windowButton {
+ background:transparent; border:1px solid transparent; border-radius:14px; padding:0}
+QFrame#playerCard QPushButton#windowButton:hover {background:#393a3e; border-color:#515256}
+QFrame#playerCard QPushButton#windowButton:focus {border:2px solid @accent}
+QFrame#playerCard QPushButton#windowButton:pressed {background:#515256}
 QLabel#brand {font-size:20px; font-weight:600}
 QLabel#lbl_title {font-size:24px; font-weight:600}
 QLabel#lbl_artist, QLabel#lbl_album {color:#b3b3b6}
 QLabel#lbl_album {font-size:13px}
-QLabel#lbl_pos, QLabel#lbl_dur {color:#b3b3b6; font:12px "Liberation Mono"}
+QLabel#lbl_pos, QLabel#lbl_dur {color:#b3b3b6; font:14px "Liberation Mono"}
 QLabel#lbl_lib_title, QLabel#lbl_pl_title {font-size:16px; color:@accent; font-weight:600}
 QFrame#playerCard QPushButton {padding:7px 6px; font-size:14px}
-QFrame#playerCard QPushButton#btnPlay {font-size:19px; padding:4px}
-QFrame#playerCard QPushButton#btnPlay:pressed {padding-top:6px; padding-bottom:2px}
+QFrame#playerCard QPushButton:focus {outline:none; border:2px solid @accent}
+QFrame#playerCard QPushButton#btnPlay {
+ background:@accent; border:none; border-radius:24px; padding:0; outline:none}
+QFrame#playerCard QPushButton#btnPlay:hover {background:@shine}
+QFrame#playerCard QPushButton#btnPlay:focus {border:3px dashed #111315; background:@accent}
+QFrame#playerCard QPushButton#btnPlay:pressed {background:#b3b3b6; padding:0}
 QPushButton:checked {color:@accent; border-color:@accent; background:#333439}
+QFrame#playerCard QPushButton#transport {
+ background:transparent; border:1px solid transparent; color:#b3b3b6; padding:4px; font-size:13px}
+QFrame#playerCard QPushButton#transport:hover {background:#343539; color:#f5f3ed}
+QFrame#playerCard QPushButton#transport:checked {background:#303135}
+QFrame#playerCard QPushButton#transport:focus {border:2px solid @accent; outline:none}
+QFrame#playerCard QPushButton#transport:pressed {padding-top:6px; padding-bottom:2px}
+QFrame#playerCard QPushButton#speed {background:#292a2d; color:#c4c4c6; padding:6px; border:none}
+QFrame#playerCard QPushButton#speed:hover {background:#393a3e}
+QFrame#volumeDivider {background:#38393c; border:none}
+QSlider#volume::groove:horizontal {height:4px; background:#626367}
+QSlider#volume::handle:horizontal {width:14px; margin:-5px 0; border-radius:7px; background:@accent}
+QSlider#volume::sub-page:horizontal {background:@accent; border-radius:2px}
+QLabel#volumePercent {font-size:12px; color:#b3b3b6}
 QTabWidget::pane {border:none}
 QTabBar::tab {background:#151619; color:#b3b3b6; padding:10px 16px;
  border-radius:9px; margin-right:4px; border:1px solid transparent}
@@ -113,3 +137,32 @@ class ListHeading(QLabel):
         )
         super().setText(shown)
         self.setToolTip(self._title if shown != self._title else "")
+
+
+_SYMBOLS = {
+    "close": "M5 5l14 14M19 5 5 19",
+    "minimize": "M4 12h16",
+    "shuffle": "M3 6h2c5 0 8 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3-2 5-4m4-5c1-2 3-3 4-3h3m-3-3 3 3-3 3",
+    "prev": "M5 5v14M19 5 9 12l10 7Z",
+    "next": "M19 5v14M5 5l10 7-10 7Z",
+    "play": "M6 5Q6 3 8 4L20 11Q22 12 20 13L8 20Q6 21 6 19Z",
+    "pause": "M5 5Q5 4 6 4H9Q10 4 10 5V19Q10 20 9 20H6Q5 20 5 19ZM14 5Q14 4 15 4H18Q19 4 19 5V19Q19 20 18 20H15Q14 20 14 19Z",
+    "repeat": "M3 11V9a4 4 0 0 1 4-4h13m-3-3 3 3-3 3M21 13v2a4 4 0 0 1-4 4H4m3-3-3 3 3 3",
+    "repeat_one": "M3 11V9a4 4 0 0 1 4-4h13m-3-3 3 3-3 3M21 13v2a4 4 0 0 1-4 4H4m3-3-3 3 3 3M10 11l2-2v6",
+    "back": "M4 10a8 8 0 1 1 1 7M4 4v6h6",
+    "forward": "M20 10a8 8 0 1 0-1 7m1-13v6h-6",
+    "sound": "M3 9h4l5-4v14l-5-4H3ZM16 9q3 3 0 6m3-9q5 6 0 12",
+    "mute": "M3 9h4l5-4v14l-5-4H3ZM16 9l6 6m0-6-6 6",
+}
+
+
+def control_icon(symbol, color="#c4c4c6"):
+    paint = f'fill="{color}"' if symbol in ("play", "pause") else f'fill="none" stroke="{color}"'
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+           f'<path d="{_SYMBOLS[symbol]}" {paint} '
+           'stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+    image = QPixmap(64, 64)
+    image.fill(Qt.GlobalColor.transparent)
+    with QPainter(image) as painter:
+        QSvgRenderer(svg.encode()).render(painter)
+    return QIcon(image)

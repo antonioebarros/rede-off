@@ -125,15 +125,20 @@ class MainWindow(QWidget):
         theme.save_appearance(self.settings, color, light)
 
     def _build(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(16, 16, 16, 12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        frame = theme.FloatingFrame(self)
+        outer.addWidget(frame)
+        root = QVBoxLayout(frame)
+        root.setContentsMargins(12, 12, 12, 12)
         root.setSpacing(16)
         self.bar = theme.GlassPanel()
         top = QHBoxLayout(self.bar)
         top.setContentsMargins(16, 12, 16, 12)
-        top.setSpacing(12)
+        top.setSpacing(6)
         logo = plain("Lêgal")
         logo.setObjectName("wordmark")
+        self.logo = logo
         top.addWidget(logo)
         self.tabs = QTabBar()
         self.tabs.setExpanding(False)
@@ -150,12 +155,16 @@ class MainWindow(QWidget):
         self.theme_button.setAccessibleName("Aparência")
         self.theme_button.setToolTip("Aparência")
         top.addWidget(self.theme_button)
+        top.addWidget(frame.controls())
         root.addWidget(self.bar)
 
         self.stack = QStackedWidget()
         self.library = QWidget()
         self.stack.addWidget(self.library)
-        root.addWidget(self.stack, 1)
+        pages = QVBoxLayout()
+        pages.setContentsMargins(12, 0, 12, 0)
+        pages.addWidget(self.stack)
+        root.addLayout(pages, 1)
 
         col = QVBoxLayout(self.library)
         col.setContentsMargins(4, 0, 4, 0)
@@ -223,7 +232,8 @@ class MainWindow(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.theme_button.setText("◐" if self.width() < 820 else "◐  Aparência")
+        self.logo.setVisible(self.width() >= 790)
+        self.theme_button.setText("◐" if self.width() < 900 else "◐  Aparência")
         self.up.setText("←" if self.width() < 820 else "←  Voltar")
         self.up.setAccessibleName("Voltar à pasta anterior")
         self.up.setToolTip("Voltar à pasta anterior")

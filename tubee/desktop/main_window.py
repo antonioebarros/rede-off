@@ -29,7 +29,7 @@ from api_client import TubeeClient, TubeeError
 from hero_card import HeroCardWidget
 from meta_dialog import MetaEditDialog
 from player_widget import MpvPlayerWidget
-from themes import (Appearance, COLORS, GlassPanel, fmt_size, load_appearance, save_appearance, player_glow, stylesheet)
+from themes import (Appearance, COLORS, FloatingFrame, GlassPanel, fmt_size, load_appearance, save_appearance, player_glow, stylesheet)
 from widgets import EpisodeRow, MediaCard, PosterCard, QueueCard, ResponsiveGrid
 
 STATIC_IMG_DIR = Path(__file__).resolve().parent.parent / "app" / "static" / "img"
@@ -124,22 +124,22 @@ class MainWindow(QMainWindow):
         self._mi_signals.loaded.connect(self._on_mediainfo_loaded)
         self._pool = QThreadPool.globalInstance()
 
-        central = QWidget()
+        central = FloatingFrame(self)
         self.setCentralWidget(central)
         root_layout = QVBoxLayout(central)
-        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setContentsMargins(12, 12, 12, 12)
         root_layout.setSpacing(0)
 
         # Barra superior
-        self.topbar = QWidget()
-        self.topbar.setObjectName("topbar")
+        self.topbar = GlassPanel()
+        self.topbar.setObjectName("toolbar")
         header = QVBoxLayout(self.topbar)
         header.setContentsMargins(24, 12, 24, 12)
         header.setSpacing(12)
         top_layout = QHBoxLayout()
         header.addLayout(top_layout)
         top_layout.setContentsMargins(0, 0, 0, 0)
-        top_layout.setSpacing(16)
+        top_layout.setSpacing(8)
 
         self.btn_back = QPushButton("← voltar")
         self.btn_back.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -197,17 +197,18 @@ class MainWindow(QMainWindow):
         self.btn_vault.clicked.connect(self._toggle_vault)
         self.btn_vault.hide()
 
-        btn_open = QPushButton("Abrir arquivos")
-        btn_open.clicked.connect(self._choose_local_files)
+        self.btn_open = QPushButton("Abrir arquivos")
+        self.btn_open.clicked.connect(self._choose_local_files)
 
         top_layout.addWidget(self.btn_back)
         top_layout.addWidget(self.btn_brand)
-        top_layout.addWidget(btn_open)
+        top_layout.addWidget(self.btn_open)
         top_layout.addStretch(1)
 
         top_layout.addWidget(self.btn_theme)
         top_layout.addWidget(self.btn_refresh)
         top_layout.addWidget(self.btn_vault)
+        top_layout.addWidget(central.controls())
         search = QHBoxLayout()
         search.setSpacing(16)
         search.addWidget(QLabel("Buscar"))
@@ -220,7 +221,19 @@ class MainWindow(QMainWindow):
 
         # Área principal (Biblioteca vs Player)
         self.stack = QStackedWidget()
-        root_layout.addWidget(self.stack, stretch=1)
+        body = QVBoxLayout()
+        body.setContentsMargins(8, 0, 8, 12)
+        self.body = body
+        body.addWidget(self.stack, stretch=1)
+        self.notice = QLabel()
+        self.notice.setTextFormat(Qt.TextFormat.PlainText)
+        self.notice.setWordWrap(True)
+        self.notice.hide()
+        self.notice_timer = QTimer(self)
+        self.notice_timer.setSingleShot(True)
+        self.notice_timer.timeout.connect(self.notice.hide)
+        body.addWidget(self.notice)
+        root_layout.addLayout(body, 1)
 
         # Página 0: Biblioteca
         self.scroll = QScrollArea()
@@ -290,7 +303,7 @@ class MainWindow(QMainWindow):
         self.player.next_requested.connect(lambda: self._play_neighbor(1))
         self.player.eof_reached.connect(lambda: self._play_neighbor(1))
         self.player.playback_failed.connect(
-            lambda: self.statusBar().showMessage("Não foi possível reproduzir este vídeo.", 6000)
+            lambda: self._notice("Não foi possível reproduzir este vídeo.", 6000)
         )
         player_left_lay.addWidget(self.player, stretch=1)
 
@@ -346,6 +359,7 @@ class MainWindow(QMainWindow):
         if changed:
             self._apply_theme()
         self.player.controls.setStyleSheet(player_glow(self.accent, self.light))
+        self.topbar.update()
         self.main_panel.update()
         save_appearance(self._settings, color, light)
 
@@ -392,14 +406,21 @@ class MainWindow(QMainWindow):
         narrow = self.width() < 1050
         layout = self.player_page.layout()
         layout.setDirection(layout.Direction.TopToBottom if narrow else layout.Direction.LeftToRight)
-        self.queue_panel.setFixedWidth(292 if not narrow else self.width())
+        self.queue_panel.setMinimumWidth(0 if narrow else 292)
+        self.queue_panel.setMaximumWidth(16777215 if narrow else 292)
         self.queue_panel.setMaximumHeight(152 if narrow else 16777215)
         self.player.btn_full.setText("⛶" if self.width() < 680 else "⛶ Tela cheia")
-        self.btn_theme.setText("◐" if self.width() < 780 else "◐  Aparência")
+        self.btn_open.setText("Abrir" if self.width() < 900 else "Abrir arquivos")
+        self.btn_theme.setText("◐" if self.width() < 900 else "◐  Aparência")
         self.btn_theme.setAccessibleName("Aparência")
 
     def _toggle_queue(self) -> None:
         self.queue_panel.setVisible(not self.queue_panel.isVisible())
+
+    def _notice(self, text, duration):
+        self.notice.setText(text)
+        self.notice.show()
+        self.notice_timer.start(duration)
 
     def _toggle_fullscreen(self) -> None:
         if self.stack.currentIndex() != 1:
@@ -407,18 +428,25 @@ class MainWindow(QMainWindow):
         if self.isFullScreen():
             self._exit_fullscreen()
         else:
+            self._was_maximized = self.isMaximized()
+            self._queue_hidden = self.queue_panel.isHidden()
             self.topbar.hide()
             self.player_header.hide()
             self.queue_panel.hide()
             self.player.controls.hide()
+            self.body.setContentsMargins(0, 0, 0, 0)
             self.showFullScreen()
 
     def _exit_fullscreen(self) -> None:
         if self.isFullScreen():
-            self.showNormal()
+            if getattr(self, "_was_maximized", False):
+                self.showMaximized()
+            else:
+                self.showNormal()
+            self.body.setContentsMargins(8, 0, 8, 12)
             self.topbar.show()
             self.player_header.show()
-            self.queue_panel.show()
+            self.queue_panel.setVisible(not getattr(self, "_queue_hidden", False))
             self.player.controls.show()
 
     # --- Carregamento assíncrono de imagens e MediaInfo --------------------
@@ -990,14 +1018,14 @@ class MainWindow(QMainWindow):
     def open_local_files(self, files: list[str]) -> None:
         paths = [path for name in files if (path := Path(name).absolute()).is_file()]
         if not paths:
-            self.statusBar().showMessage("Nenhum arquivo local disponível para abrir.", 6000)
+            self._notice("Nenhum arquivo local disponível para abrir.", 6000)
             return
         self._flush_progress()
         self._current_video_id = None
         self._local_files = paths
         self._open_local_index(0)
         if len(paths) != len(files):
-            self.statusBar().showMessage("Alguns arquivos não puderam ser abertos.", 6000)
+            self._notice("Alguns arquivos não puderam ser abertos.", 6000)
 
     def _open_local_index(self, index: int) -> None:
         if not 0 <= index < len(self._local_files):

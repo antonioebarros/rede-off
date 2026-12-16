@@ -118,6 +118,42 @@ class ReadersTest(unittest.TestCase):
         self.addCleanup(restored.close)
         self.assertEqual((restored.color, restored.light), ("Lavanda", 35))
 
+    def test_cancel_file_does_not_leave_button_focused(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QPushButton
+        QSettings().setValue("server", "http://127.0.0.1:1")
+        w = MainWindow()
+        self.addCleanup(w.close)
+        w.show()
+        self.app.processEvents()
+        button = w.findChild(QPushButton, "btnGold")
+        with patch("main_window.QFileDialog.getOpenFileName", return_value=("", "")) as choose:
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            self.app.processEvents()
+            choose.assert_called_once()
+            self.assertFalse(button.hasFocus())
+
+    def test_floating_controls(self):
+        from PySide6.QtWidgets import QPushButton
+        QSettings().setValue("server", "http://127.0.0.1:1")
+        w = MainWindow()
+        self.addCleanup(w.close)
+        w.show()
+        self.app.processEvents()
+        self.assertEqual(w.grab().toImage().pixelColor(0, 0).alpha(), 0)
+        buttons = {b.accessibleName(): b for b in w.findChildren(QPushButton, "windowControl")}
+        buttons["Maximizar"].click()
+        self.assertTrue(w.isMaximized())
+        buttons["Maximizar"].click()
+        self.assertFalse(w.isMaximized())
+        buttons["Minimizar"].click()
+        self.assertTrue(w.isMinimized())
+        w.showNormal()
+        buttons["Fechar"].click()
+        self.assertTrue(w.closed)
+
     def test_fast_reader_switch_and_close(self):
         QSettings().setValue("server", "http://127.0.0.1:1")
         window = MainWindow()

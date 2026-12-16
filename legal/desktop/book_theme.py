@@ -9,10 +9,9 @@ from PySide6.QtWidgets import QLabel, QSizePolicy, QStyle, QStyledItemDelegate
 # O instalador coloca o módulo ao lado do aplicativo. No projeto ele é compartilhado.
 if not Path(__file__).with_name("fosforo.py").is_file():
     sys.path.append(str(Path(__file__).resolve().parents[2] / "desktop"))
-from fosforo import Appearance, COLORS, GlassPanel, load_appearance, save_appearance, stylesheet
+from fosforo import Appearance, COLORS, FloatingFrame, GlassPanel, load_appearance, save_appearance, stylesheet
 
 QSS = """
-QWidget#legal {background:#101113}
 QLabel#empty {background:#1c1d20; border:1px solid #38393c; border-radius:16px; padding:24px; color:#b3b3b6}
 QLabel#mensagem {color:#b3b3b6; padding:0 4px}
 QLabel#bookTitle {font-size:20px; font-weight:600}

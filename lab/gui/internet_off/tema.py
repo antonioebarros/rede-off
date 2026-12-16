@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QLabel
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPalette
 
 sys.path.append(str(Path(__file__).resolve().parents[3] / "desktop"))
-from fosforo import Appearance, COLORS, GlassPanel, load_appearance, save_appearance, stylesheet
+from fosforo import Appearance, COLORS, FloatingFrame, GlassPanel, load_appearance, save_appearance, stylesheet
 
 BG = "#101113"
 SUPERFICIE = "#1c1d20"

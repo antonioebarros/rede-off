@@ -41,7 +41,7 @@ class Janela(QMainWindow):
         self.accent = tema.COLORS[self.color]
         tema.aplicar(QApplication.instance(), self.color)
 
-        centro = QWidget()
+        centro = tema.FloatingFrame(self)
         self.layout_central = QHBoxLayout(centro)
         self.layout_central.setContentsMargins(12, 12, 12, 12)
         self.layout_central.setSpacing(0)
@@ -50,9 +50,13 @@ class Janela(QMainWindow):
         self.menu = QVBoxLayout(self.moldura)
         self.menu.setContentsMargins(16, 16, 16, 16)
         self.menu.setSpacing(8)
-        self.logo = QLabel(tema.logo_html(self.accent))
+        self.logo = QLabel(tema.logo_html(self.accent, 18))
         self.logo.setFont(tema.fonte_mono(16, True))
-        self.menu.addWidget(self.logo)
+        self.cabecalho = QHBoxLayout()
+        self.cabecalho.setSpacing(4)
+        self.cabecalho.addWidget(self.logo, 1)
+        self.controles = centro.controls()
+        self.menu.addLayout(self.cabecalho)
         self.pill = QLabel()
         self.pill.hide()
         self.menu.addWidget(self.pill)
@@ -111,7 +115,10 @@ class Janela(QMainWindow):
         self.aparencia = QPushButton("◐  Aparência")
         self.aparencia.clicked.connect(self._aparencia)
         self.menu.addWidget(self.aparencia)
-        self.layout_central.addWidget(self.pilha, 1)
+        paginas = QVBoxLayout()
+        paginas.setContentsMargins(0, 8, 12, 12)
+        paginas.addWidget(self.pilha)
+        self.layout_central.addLayout(paginas, 1)
         self.setCentralWidget(centro)
         self._compacta = None
         centro.setFocus()
@@ -136,7 +143,7 @@ class Janela(QMainWindow):
         self.accent = tema.COLORS[color]
         if mudou:
             tema.aplicar(QApplication.instance(), color)
-            self.logo.setText(tema.logo_html(self.accent))
+            self.logo.setText(tema.logo_html(self.accent, 18))
         self.moldura.update()
         tema.save_appearance(self.preferencias, color, light)
 
@@ -151,14 +158,18 @@ class Janela(QMainWindow):
         if compacta == self._compacta:
             return
         self._compacta = compacta
+        if compacta:
+            self.menu.addWidget(self.controles)
+        else:
+            self.cabecalho.addWidget(self.controles)
         direcao = QHBoxLayout.Direction
         self.layout_central.setDirection(direcao.TopToBottom if compacta else direcao.LeftToRight)
         self.menu.setDirection(direcao.LeftToRight if compacta else direcao.TopToBottom)
         self.navegacao.setVisible(not compacta)
         self.seletor.setVisible(compacta)
         self.menu.setStretchFactor(self.seletor, 1 if compacta else 0)
-        self.moldura.setMinimumWidth(0 if compacta else 208)
-        self.moldura.setMaximumWidth(16777215 if compacta else 208)
+        self.moldura.setMinimumWidth(0 if compacta else 232)
+        self.moldura.setMaximumWidth(16777215 if compacta else 232)
 
     def _ir_para(self, indice):
         botao = self._grupo.button(indice)

@@ -109,3 +109,33 @@ class AppearanceTests(unittest.TestCase):
         background = image.pixelColor(round(12 * image.devicePixelRatio()), image.height() // 2)
         self.assertGreaterEqual(contrast(background, "#111315"), 4.5)
         self.assertGreaterEqual(contrast(background, "#1c1d20"), 3)
+
+    def test_fullscreen_restores_frame_and_queue(self):
+        win = self.window()
+        win.stack.setCurrentIndex(1)
+        win.queue_panel.hide()
+        win.showMaximized()
+        self.app.processEvents()
+        win._toggle_fullscreen()
+        self.app.processEvents()
+        self.assertEqual(win.size(), win.stack.size())
+        win._exit_fullscreen()
+        self.app.processEvents()
+        self.assertTrue(win.isMaximized())
+        self.assertTrue(win.queue_panel.isHidden())
+        win.showNormal()
+        self.app.processEvents()
+        self.assertEqual(win.grab().toImage().pixelColor(0, 0).alpha(), 0)
+
+    def test_open_button_focus_after_cancel(self):
+        win = self.window()
+        with patch("main_window.QFileDialog.getOpenFileNames", return_value=([], "")) as choose:
+            QTest.mouseClick(win.btn_open, Qt.MouseButton.LeftButton)
+            self.app.processEvents()
+            choose.assert_called_once()
+            self.assertFalse(win.btn_open.hasFocus())
+            win.btn_brand.setFocus()
+            QTest.keyClick(win.btn_brand, Qt.Key.Key_Tab)
+            self.assertTrue(win.btn_open.hasFocus())
+            QTest.mouseClick(win.btn_open, Qt.MouseButton.LeftButton)
+            self.assertFalse(win.btn_open.hasFocus())

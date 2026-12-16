@@ -92,3 +92,27 @@ class AparenciaTests(unittest.TestCase):
         nova = self.janela()
         self.assertEqual((nova.color, nova.light), ("Lavanda", 35))
         self.cliente.executar.assert_not_called()
+
+    def test_fechar_para_bandeja(self):
+        w = self.janela()
+        w.tem_bandeja = True
+        w.config.set("fechar_para_bandeja", True)
+        w.aviso_bandeja = Mock()
+        self.assertEqual(w.grab().toImage().pixelColor(0, 0).alpha(), 0)
+        buttons = {b.accessibleName(): b for b in w.findChildren(app.QPushButton, "windowControl")}
+        buttons["Fechar"].click()
+        self.assertFalse(w.isVisible())
+        w.aviso_bandeja.assert_called_once()
+        w.mostrar()
+        self.assertTrue(w.isVisible())
+        w.pode_fechar = True
+        self.cliente.executar.assert_not_called()
+
+    def test_clique_preserva_aba_sem_contorno_de_teclado(self):
+        w = self.janela()
+        botao = w._grupo.button(5)
+        QTest.mouseClick(botao, Qt.MouseButton.LeftButton)
+        self.qt.processEvents()
+        self.assertTrue(botao.isChecked())
+        self.assertFalse(botao.hasFocus())
+        self.assertTrue(w.configuracoes.isVisible())
