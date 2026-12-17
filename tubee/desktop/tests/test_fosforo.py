@@ -9,7 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -126,6 +126,85 @@ class AppearanceTests(unittest.TestCase):
         win.showNormal()
         self.app.processEvents()
         self.assertEqual(win.grab().toImage().pixelColor(0, 0).alpha(), 0)
+
+    def test_drag_preserves_grab_point_in_header_and_video(self):
+        win = self.window()
+        win.move(110, 90)
+        start = win.pos()
+        point = QPoint(280, 28)
+        delta = QPoint(65, 42)
+        QTest.mousePress(win.topbar, Qt.MouseButton.LeftButton, pos=point)
+        QTest.mouseMove(win.topbar, point + QPoint(1, 1))
+        self.assertEqual(win.pos(), start)
+        QTest.mouseMove(win.topbar, point + delta)
+        self.assertEqual(win.pos(), start + delta)
+        QTest.mouseRelease(win.topbar, Qt.MouseButton.LeftButton, pos=point)
+        self.assertIsNone(win.centralWidget()._anchor)
+
+        win.stack.setCurrentIndex(1)
+        win._toggle_window_video()
+        self.app.processEvents()
+        start = win.pos()
+        with patch("player_widget.QCursor.pos", return_value=win.mapToGlobal(point)):
+            win.player._native_press("d")
+        self.assertEqual(win.pos(), start)
+        win.centralWidget().drag_to(win.mapToGlobal(point + delta))
+        self.assertEqual(win.pos(), start + delta)
+        win.player._native_press("u")
+        win.centralWidget().drag_to(QPoint(0, 0))
+        self.assertEqual(win.pos(), start + delta)
+        self.assertFalse(win.player.surface._click_timer.isActive())
+
+    def test_window_corners_follow_display_mode(self):
+        win = self.window()
+        win.stack.setCurrentIndex(1)
+        win._toggle_window_video()
+        for width in (680, 920):
+            win.resize(width, 660)
+            self.app.processEvents()
+            self.assertEqual(win.mask().boundingRect(), win.rect())
+            self.assertFalse(win.mask().contains(win.rect().topLeft()))
+            self.assertFalse(win.mask().contains(win.rect().bottomRight()))
+        win._toggle_fullscreen()
+        self.assertTrue(win.mask().isEmpty())
+        win._exit_fullscreen()
+        self.assertFalse(win.mask().isEmpty())
+        win._toggle_window_video()
+        self.assertTrue(win.mask().isEmpty())
+        win.showMaximized()
+        self.app.processEvents()
+        self.assertFalse(win.mask().isEmpty())
+
+    def test_vertical_navigation_and_window_overlay(self):
+        win = self.window()
+        win.stack.setCurrentIndex(1)
+        player = win.player
+        player._stage.set_video_aspect(9 / 16)
+        self.app.processEvents()
+        self.assertTrue(win.queue_panel.isHidden())
+        self.assertTrue(player._rail.isVisible())
+        with patch.object(win, "_play_neighbor") as neighbor:
+            QTest.keyClick(win, Qt.Key.Key_Down)
+            neighbor.assert_called_once_with(1)
+        player.btn_window.click()
+        self.app.processEvents()
+        self.assertEqual(player.size(), win.size())
+        self.assertFalse(win.isFullScreen())
+        player._idle.stop()
+        player.controls.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, False)
+        player._rail.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, False)
+        player._hide_controls()
+        self.assertTrue(player.controls.isHidden())
+        player._reveal_controls()
+        self.assertTrue(player.controls.isVisible())
+        win._toggle_fullscreen()
+        win._exit_fullscreen()
+        self.assertTrue(win.topbar.isHidden())
+        player._stage.set_video_aspect(16 / 9)
+        win._exit_fullscreen()
+        self.assertTrue(win.topbar.isVisible())
+        self.assertTrue(win.queue_panel.isVisible())
+        self.assertTrue(player._rail.isHidden())
 
     def test_open_button_focus_after_cancel(self):
         win = self.window()

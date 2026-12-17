@@ -5,8 +5,8 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QRunnable, QSettings, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QPalette, QIcon, QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import QEvent, QObject, QRunnable, QSettings, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QPainterPath, QRegion, QPalette, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -80,6 +80,79 @@ class _MediaInfoTask(QRunnable):
             pass
 
 
+class DragEvents(QObject):
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.MouseMove:
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                self.parent().drag_to(event.globalPosition().toPoint())
+                return True
+            self.parent().end_drag()
+        elif event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            self.parent().end_drag()
+        return False
+
+
+class TubeeFrame(FloatingFrame):
+    """No X11, preserve o ponto de pega mesmo quando o clique vem do mpv."""
+
+    def __init__(self, host):
+        super().__init__(host)
+        self._anchor = None
+        self._drag_filter = DragEvents(self)
+        self._native_motion = QTimer(self)
+        self._native_motion.setInterval(16)
+        self._native_motion.timeout.connect(lambda: self.drag_to(QCursor.pos()))
+
+    def mousePressEvent(self, event):
+        if (event.button() == Qt.MouseButton.LeftButton and not self.edges(event.position())
+                and self.begin_drag(event.globalPosition().toPoint())):
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def begin_drag(self, point, native=False):
+        host = self.window()
+        if host.isFullScreen():
+            return False
+        if QApplication.platformName() == "wayland":
+            return bool(host.windowHandle() and host.windowHandle().startSystemMove())
+        self.end_drag()
+        self._anchor = point - host.pos()
+        self._press = point
+        self._moving = False
+        if native:
+            self._native_motion.start()
+        else:
+            # O widget filho que recebeu o clique pode reter os eventos seguintes.
+            QApplication.instance().installEventFilter(self._drag_filter)
+        return True
+
+    def drag_to(self, point):
+        if self._anchor is None:
+            return
+        host = self.window()
+        if not self._moving:
+            if (point - self._press).manhattanLength() < QApplication.startDragDistance():
+                return
+            self._moving = True
+            if host.isMaximized():
+                fraction = self._anchor.x() / host.width()
+                host.showNormal()
+                self._anchor.setX(round(fraction * host.width()))
+        host.move(point - self._anchor)
+
+    def end_drag(self):
+        if self._anchor is not None:
+            self._native_motion.stop()
+            QApplication.instance().removeEventFilter(self._drag_filter)
+            self._anchor = None
+
+    def eventFilter(self, obj, event):
+        if obj == self.window() and event.type() in (QEvent.Type.Hide, QEvent.Type.WindowDeactivate):
+            self.end_drag()
+        return super().eventFilter(obj, event)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, client: TubeeClient, *, load_library: bool = True):
         super().__init__()
@@ -124,7 +197,7 @@ class MainWindow(QMainWindow):
         self._mi_signals.loaded.connect(self._on_mediainfo_loaded)
         self._pool = QThreadPool.globalInstance()
 
-        central = FloatingFrame(self)
+        central = TubeeFrame(self)
         self.setCentralWidget(central)
         root_layout = QVBoxLayout(central)
         root_layout.setContentsMargins(12, 12, 12, 12)
@@ -296,7 +369,11 @@ class MainWindow(QMainWindow):
         player_left_lay.addWidget(self.player_header)
 
         self.player = MpvPlayerWidget()
+        self.player._stage.drag_frame = central
         self.player.progress_tick.connect(self._on_progress_tick)
+        self._window_video = False
+        self.player.portrait_changed.connect(self._set_portrait)
+        self.player.window_requested.connect(self._toggle_window_video)
         self.player.fullscreen_requested.connect(self._toggle_fullscreen)
         self.player.toggle_queue_requested.connect(self._toggle_queue)
         self.player.prev_requested.connect(lambda: self._play_neighbor(-1))
@@ -374,6 +451,13 @@ class MainWindow(QMainWindow):
 
     def _setup_shortcuts(self) -> None:
         QShortcut(QKeySequence(Qt.Key.Key_Space), self, self._shortcut_pause)
+        QShortcut(QKeySequence("J"), self, self._toggle_window_video)
+        self._vertical_keys = [
+            QShortcut(QKeySequence(Qt.Key.Key_Up), self, self.player.btn_prev.click),
+            QShortcut(QKeySequence(Qt.Key.Key_Down), self, self.player.btn_next.click),
+        ]
+        for shortcut in self._vertical_keys:
+            shortcut.setEnabled(False)
         QShortcut(QKeySequence("F"), self, self._toggle_fullscreen)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self._exit_fullscreen)
         QShortcut(QKeySequence(Qt.Key.Key_Left), self, lambda: self._shortcut_seek(-10))
@@ -399,17 +483,33 @@ class MainWindow(QMainWindow):
         if self.stack.currentIndex() == 1 and not self.search_input.hasFocus():
             self.player.toggle_mute()
 
+    def _update_corners(self):
+        # A máscara também recorta a superfície nativa do mpv.
+        if self.isFullScreen() or not (self.isMaximized() or self._window_video):
+            self.clearMask()
+            return
+        path = QPainterPath()
+        path.addRoundedRect(self.rect().toRectF(), 18, 18)
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "_window_video"):
+            self._update_corners()
+            if self._window_video:
+                self.centralWidget().layout().setContentsMargins(0, 0, 0, 0)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if not hasattr(self, "queue_panel"):
             return
+        self._update_corners()
         narrow = self.width() < 1050
         layout = self.player_page.layout()
         layout.setDirection(layout.Direction.TopToBottom if narrow else layout.Direction.LeftToRight)
         self.queue_panel.setMinimumWidth(0 if narrow else 292)
         self.queue_panel.setMaximumWidth(16777215 if narrow else 292)
         self.queue_panel.setMaximumHeight(152 if narrow else 16777215)
-        self.player.btn_full.setText("⛶" if self.width() < 680 else "⛶ Tela cheia")
         self.btn_open.setText("Abrir" if self.width() < 900 else "Abrir arquivos")
         self.btn_theme.setText("◐" if self.width() < 900 else "◐  Aparência")
         self.btn_theme.setAccessibleName("Aparência")
@@ -422,32 +522,63 @@ class MainWindow(QMainWindow):
         self.notice.show()
         self.notice_timer.start(duration)
 
-    def _toggle_fullscreen(self) -> None:
+    def _set_portrait(self, portrait):
+        for shortcut in self._vertical_keys:
+            shortcut.setEnabled(portrait)
+        immersive = self._window_video or self.isFullScreen()
+        if portrait:
+            self._queue_before_portrait = self._queue_hidden if immersive else self.queue_panel.isHidden()
+        hidden = portrait or self._queue_before_portrait
+        if immersive:
+            self._queue_hidden = hidden
+        else:
+            self.queue_panel.setVisible(not hidden)
+
+    def _set_video_only(self, enabled):
+        if enabled:
+            self._queue_hidden = self.queue_panel.isHidden()
+        self.topbar.setVisible(not enabled)
+        self.player_header.setVisible(not enabled)
+        self.queue_panel.setVisible(not enabled and not self._queue_hidden)
+        margin = 0 if enabled or self.isMaximized() else self.centralWidget().margin
+        self.centralWidget().layout().setContentsMargins(margin, margin, margin, margin)
+        self.body.setContentsMargins(*((0, 0, 0, 0) if enabled else (8, 0, 8, 12)))
+        self.player.set_overlay(enabled)
+        self._update_corners()
+
+    def _toggle_window_video(self):
+        if self.stack.currentIndex() != 1 or self.isFullScreen():
+            return
+        self._window_video = not self._window_video
+        self._set_video_only(self._window_video)
+
+    def _toggle_fullscreen(self):
         if self.stack.currentIndex() != 1:
             return
         if self.isFullScreen():
             self._exit_fullscreen()
         else:
+            self.centralWidget().end_drag()
             self._was_maximized = self.isMaximized()
-            self._queue_hidden = self.queue_panel.isHidden()
-            self.topbar.hide()
-            self.player_header.hide()
-            self.queue_panel.hide()
-            self.player.controls.hide()
-            self.body.setContentsMargins(0, 0, 0, 0)
             self.showFullScreen()
+            if self._window_video:
+                self.player.btn_window.hide()
+            else:
+                self._set_video_only(True)
 
-    def _exit_fullscreen(self) -> None:
+    def _exit_fullscreen(self):
         if self.isFullScreen():
-            if getattr(self, "_was_maximized", False):
+            if self._was_maximized:
                 self.showMaximized()
             else:
                 self.showNormal()
-            self.body.setContentsMargins(8, 0, 8, 12)
-            self.topbar.show()
-            self.player_header.show()
-            self.queue_panel.setVisible(not getattr(self, "_queue_hidden", False))
-            self.player.controls.show()
+            if self._window_video:
+                self.centralWidget().layout().setContentsMargins(0, 0, 0, 0)
+                self.player.btn_window.show()
+            else:
+                self._set_video_only(False)
+        elif self._window_video:
+            self._toggle_window_video()
 
     # --- Carregamento assíncrono de imagens e MediaInfo --------------------
 
@@ -883,6 +1014,8 @@ class MainWindow(QMainWindow):
 
     def _leave_player(self) -> None:
         self._exit_fullscreen()
+        if self._window_video:
+            self._toggle_window_video()
         self._flush_progress()
         self.player.stop()
         self._current_video_id = None

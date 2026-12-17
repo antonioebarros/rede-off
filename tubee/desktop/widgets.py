@@ -595,17 +595,19 @@ class EpisodeRow(KeyboardCard):
             self.btn_watched.setText("✓")
             self.btn_watched.setToolTip("Assistido — clique para desmarcar")
             self.btn_watched.setStyleSheet(
-                "QPushButton { background: rgba(62, 207, 142, 34); border: 1px solid #3ecf8e;"
+                "QPushButton { background: rgba(62, 207, 142, 34); border: 1px solid transparent;"
                 " border-radius: 17px; color: #3ecf8e; font-size: 14px; font-weight: 700; padding: 0; }"
+                "QPushButton:focus { border-color: palette(highlight); }"
                 "QPushButton:hover { background: rgba(62, 207, 142, 60); }"
             )
         else:
             self.btn_watched.setText("○")
             self.btn_watched.setToolTip("Marcar como assistido")
             self.btn_watched.setStyleSheet(
-                "QPushButton { background: transparent; border: 1px solid #2e3748;"
+                "QPushButton { background: transparent; border: 1px solid transparent;"
                 " border-radius: 17px; color: #b3b3b6; font-size: 14px; font-weight: 600; padding: 0; }"
-                "QPushButton:hover { border-color: palette(highlight); color: palette(highlight); background: rgba(255,255,255,22); }"
+                "QPushButton:focus { border-color: palette(highlight); }"
+                "QPushButton:hover { color: palette(highlight); background: rgba(255,255,255,22); }"
             )
 
     def _on_toggle_watched(self) -> None:

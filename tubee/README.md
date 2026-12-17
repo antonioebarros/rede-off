@@ -152,6 +152,15 @@ Use `--padrao` para definir o Tubee como player padrão dos formatos de vídeo r
 Abra vídeos pelo gerenciador de arquivos ou pelo botão **Abrir arquivos** (`Ctrl+O`). A fila local
 funciona com o servidor desligado e o progresso desses arquivos fica fora da biblioteca do servidor.
 
+Clique ou arraste na barra de progresso para ir a um ponto do vídeo. Ao chegar ao fim,
+use **Play** ou **Espaço** para repetir. A fila local continua avançando enquanto houver outro arquivo.
+
+- **J** preenche a janela. Arraste pelos 36 pixels superiores para movê-la.
+- **F** alterna a tela cheia. Nos dois modos, mova o mouse para revelar os controles.
+  **Esc** volta ao modo anterior.
+- Em vídeos verticais, a fila se recolhe. Use **↑** e **↓** para ir ao vídeo anterior ou seguinte.
+  O botão da fila permite reabri-la.
+
 ## Usando pelo celular (ou outro computador)
 
 Por padrão, só o computador onde o Tubee roda consegue abri-lo. Para liberar a rede da sua casa:
