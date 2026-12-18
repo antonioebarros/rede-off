@@ -70,6 +70,35 @@ class RadioAppearanceTests(unittest.TestCase):
         restored = self.window()
         self.assertEqual((restored.color, restored.light), ("Lavanda", 35))
 
+    def test_album_light(self):
+        w = self.window()
+        card = w.player_card
+        def edge():
+            image = card.grab().toImage()
+            y = w.lbl_cover.geometry().center().y()
+            return image.pixelColor(10, round(y * image.devicePixelRatio()))
+
+        original = edge()
+        cover = radio.QPixmap(80, 60)
+        for color in ("red", "blue"):
+            cover.fill(radio.QColor(color))
+            card.set_album(cover)
+            QTest.qWait(810)
+            sample = edge()
+            self.assertEqual(sample.red() > sample.blue(), color == "red")
+            self.assertEqual(w.accent, radio.COLORS["Menta"])
+        w.set_appearance("Menta", 0)
+        dark = edge()
+        card.set_album(None)
+        self.assertEqual(edge(), dark)
+        w.set_appearance("Menta", 50)
+        self.assertEqual(edge(), original)
+        card.set_album(cover)
+        w._set_album_light(False)
+        self.assertEqual(edge(), original)
+        w.close()
+        self.assertFalse(self.window().player_card.album_light)
+
     def test_compact_and_pause(self):
         w = self.window()
         w.btn_toggle_list.click()

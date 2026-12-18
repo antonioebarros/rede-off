@@ -62,17 +62,20 @@ class GlassPanel(QFrame):
             clip = QPainterPath()
             clip.addRoundedRect(rect, 20, 20)
             p.setClipPath(clip)
-            center = None
-            if self.glow_target is not None:
-                area = self.glow_target.geometry()
-                center = area.center().toTuple()
-                p.setOpacity(.85)
-            else:
-                p.setOpacity(.26)
-            glow(p, rect.adjusted(1, 1, -1, -1), self.window().accent, self.window().light, center)
+            self.paint_light(p, rect)
             p.restore()
             p.setPen(QColor(255, 255, 255, 24))
             p.drawLine(20, 1, self.width()-20, 1)
+
+    def paint_light(self, p, rect):
+        center = None
+        if self.glow_target is not None:
+            area = self.glow_target.geometry()
+            center = area.center().toTuple()
+            p.setOpacity(.85)
+        else:
+            p.setOpacity(.26)
+        glow(p, rect.adjusted(1, 1, -1, -1), self.window().accent, self.window().light, center)
 
 
 class Appearance(QDialog):

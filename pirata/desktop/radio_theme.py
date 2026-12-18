@@ -1,8 +1,10 @@
 """Acabamento do player e das listas da Rádio Pirata."""
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, Qt, QVariantAnimation, QEasingCurve, QTimer
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtGui import QIcon, QPixmap, QColor, QConicalGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QImage, QLinearGradient, QIcon, QPixmap, QColor, QConicalGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
+
+from fosforo import GlassPanel
 
 RADIO_QSS = """
 QMainWindow#radioWindow {background:transparent}
@@ -51,6 +53,79 @@ QListWidget::item:hover {background:#28292c; color:#f5f3ed}
 QListWidget::item:selected {background:#353639; border-left-color:@accent; color:@accent}
 QStatusBar {background:#1c1d20; color:#ffc296}
 """
+
+
+class AlbumPanel(GlassPanel):
+    """Luz da capa sob o vidro. Mantém apenas um mapa difuso, sem detalhes."""
+    def __init__(self):
+        super().__init__()
+        self.album_light = True
+        self._map = self._previous = None
+        self._fade = QVariantAnimation(self)
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.setDuration(750)
+        self._fade.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._fade.valueChanged.connect(lambda _: self.update())
+
+    def _discard_previous(self):
+        if self._map is None:
+            self._previous = None
+
+    def set_album(self, cover):
+        if cover is None:
+            # A capa seguinte pode chegar do cache no mesmo ciclo da interface.
+            if self._map is not None:
+                self._previous = self._map
+                QTimer.singleShot(0, self, self._discard_previous)
+            self._map = None
+            self._fade.stop()
+            self.update()
+            return
+        side = min(cover.width(), cover.height())
+        crop = cover.copy((cover.width()-side)//2, (cover.height()-side)//2, side, side)
+        sample = crop.toImage().scaled(4, 4, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                       Qt.TransformationMode.SmoothTransformation)
+        if sample == self._map:
+            return
+        if self._map is not None:
+            self._previous = self._map
+        self._map = sample
+        self._fade.stop()
+        if self._previous != sample and self.album_light and self.window().light:
+            self._fade.start()
+        self.update()
+
+    def paint_light(self, p, rect):
+        if not self.album_light or self._map is None:
+            super().paint_light(p, rect)
+            return
+        level = self.window().light / 100
+        if not level:
+            return
+        # Interpolar 16 amostras antes de ampliar evita misturar duas capas inteiras.
+        image = self._map
+        if self._fade.state() == QVariantAnimation.State.Running:
+            image = QImage(4, 4, QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(QColor("#1c1d20"))
+            with QPainter(image) as mix:
+                if self._previous is not None:
+                    mix.drawImage(0, 0, self._previous)
+                mix.setOpacity(self._fade.currentValue())
+                mix.drawImage(0, 0, self._map)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.setOpacity(.72 * level)
+        p.drawImage(rect, image)
+        # O véu acompanha a altura real da capa e protege os textos mesmo em branco.
+        area = self.glow_target.geometry()
+        center = area.center().y() / rect.height()
+        end = (area.bottom() + 42) / rect.height()
+        veil = QLinearGradient(0, 0, 0, rect.height())
+        for stop, alpha in ((0, 207), (.15, 143), (center, 0),
+                            (end, 205), (1, 232)):
+            veil.setColorAt(stop, QColor(28, 29, 32, alpha))
+        p.setOpacity(1)
+        p.fillRect(rect, veil)
 
 
 class RecordCover(QWidget):

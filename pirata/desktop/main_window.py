@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, QRect, QRunnable, QSettings, QSize, Qt, QThr
 from PySide6.QtGui import QColor, QPalette, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -34,8 +35,8 @@ from audio_visualizer import WaveformBars
 ICON_PATH = Path(__file__).resolve().parent.parent / "app" / "static" / "icons" / "icon-512.png"
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "desktop"))
-from fosforo import FloatingFrame, Appearance, COLORS, GlassPanel, load_appearance, save_appearance, stylesheet
-from radio_theme import RADIO_QSS, ListHeading, RecordCover, control_icon
+from fosforo import FloatingFrame, Appearance, COLORS, load_appearance, save_appearance, stylesheet
+from radio_theme import RADIO_QSS, AlbumPanel, ListHeading, RecordCover, control_icon
 
 
 def _fmt_time(sec: float) -> str:
@@ -114,7 +115,8 @@ class MainWindow(QMainWindow):
         self._compact_geometry: QRect | None = None
 
         # ---- Painel esquerdo: Player com o tema Fósforo ----
-        self.player_card = GlassPanel()
+        self.player_card = AlbumPanel()
+        self.player_card.album_light = self._settings.value("albumLight", True, type=bool)
         self.player_card.setObjectName("playerCard")
         self.player_card.setMinimumWidth(368)
         self.player_card.setMaximumWidth(448)
@@ -617,6 +619,7 @@ class MainWindow(QMainWindow):
         pix = QPixmap()
         if pix.loadFromData(data):
             self.lbl_cover.setPixmap(pix)
+            self.player_card.set_album(pix)
 
     # ---- Biblioteca & Playlists ----
     def _load_artists(self) -> None:
@@ -817,6 +820,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{tr['title']} — Rádio Pirata")
 
         self.lbl_cover.clear()
+        self.player_card.set_album(None)
         self._ended = False
         if tr.get("cov") and tr.get("album_id"):
             cov_path = self.client.cover_path("album", tr["album_id"])
@@ -867,8 +871,18 @@ class MainWindow(QMainWindow):
 
     def _appearance(self):
         dialog = Appearance(self)
+        album = QCheckBox("Vidro fumê com as cores da capa", dialog)
+        album.setToolTip("Usa o brilho ambiente. Sem capa, mantém a cor de destaque.")
+        album.setChecked(self.player_card.album_light)
+        album.toggled.connect(self._set_album_light)
+        dialog.layout().insertWidget(dialog.layout().count() - 1, album)
         dialog.exec()
         dialog.deleteLater()
+
+    def _set_album_light(self, enabled):
+        self.player_card.album_light = enabled
+        self.player_card.update()
+        self._settings.setValue("albumLight", enabled)
 
     def set_appearance(self, color, light):
         if (color, light) == (self.color, self.light):
